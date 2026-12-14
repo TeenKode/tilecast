@@ -1,3 +1,14 @@
 services:
   server:
     image: ${TILECAST_FORK_IMAGE:?Set TILECAST_FORK_IMAGE to a verified fork build}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  postgres:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
