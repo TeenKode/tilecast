@@ -87,6 +87,8 @@ type Manifest struct {
 	FormatVersion    int                 `json:"formatVersion"`
 	TilecastVersion  string              `json:"tilecastVersion"`
 	SchemaVersion    int64               `json:"schemaVersion"`
+	SchemaLineage    string              `json:"schemaLineage,omitempty"`
+	SchemaProof      string              `json:"schemaProof,omitempty"`
 	InstallationID   string              `json:"installationId"`
 	OrganizationName string              `json:"organizationName"`
 	CreatedAt        time.Time           `json:"createdAt"`
