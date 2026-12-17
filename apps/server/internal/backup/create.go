@@ -137,12 +137,13 @@ func Create(ctx context.Context, opts CreateOptions) (CreateResult, error) {
 	}
 
 	manifest := Manifest{
-		FormatVersion:    FormatVersion,
-		TilecastVersion:  opts.Build.Version,
-		ServerChannel:    opts.Build.Channel,
-		BuildCommit:      opts.Build.Commit,
-		BuildDate:        opts.Build.Date,
-		SchemaVersion:    snapshot.SchemaVersion,
+		FormatVersion:   FormatVersion,
+		TilecastVersion: opts.Build.Version,
+		ServerChannel:   opts.Build.Channel,
+		BuildCommit:     opts.Build.Commit,
+		BuildDate:       opts.Build.Date,
+		SchemaVersion:   snapshot.SchemaVersion,
+		SchemaLineage:   snapshot.SchemaLineage, SchemaProof: snapshot.SchemaProof,
 		InstallationID:   snapshot.InstallationID,
 		OrganizationName: snapshot.OrganizationName,
 		CreatedAt:        now,

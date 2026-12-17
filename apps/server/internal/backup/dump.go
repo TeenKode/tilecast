@@ -14,11 +14,12 @@ import (
 // snapshotInfo carries everything read from the database inside one
 // REPEATABLE READ snapshot.
 type snapshotInfo struct {
-	SchemaVersion    int64
-	InstallationID   string
-	OrganizationName string
-	Tables           []TableDump
-	Sequences        []SequenceState
+	SchemaLineage, SchemaProof string
+	SchemaVersion              int64
+	InstallationID             string
+	OrganizationName           string
+	Tables                     []TableDump
+	Sequences                  []SequenceState
 }
 
 // dumpDatabase writes one gzipped COPY dump per table into the archive from
@@ -51,6 +52,10 @@ func dumpDatabase(ctx context.Context, db *pgxpool.Pool, writer *archiveWriter, 
 		return snapshotInfo{}, err
 	}
 
+	info.SchemaLineage, info.SchemaProof, err = snapshotForkOrigin(ctx, tx, info.SchemaVersion, tableNames)
+	if err != nil {
+		return snapshotInfo{}, fmt.Errorf("inspect historical catalog: %w", err)
+	}
 	for _, table := range tableNames {
 		if progress != nil {
 			progress(table)

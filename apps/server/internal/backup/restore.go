@@ -47,6 +47,9 @@ func Plan(ctx context.Context, db *pgxpool.Pool, archivePath string, limits Limi
 	if manifest.SchemaVersion > binaryVersion {
 		return RestorePlan{}, fmt.Errorf("archive schema version %d is newer than this server supports (%d); upgrade Tilecast before restoring", manifest.SchemaVersion, binaryVersion)
 	}
+	if err := checkForkArchiveMetadata(manifest); err != nil {
+		return RestorePlan{}, err
+	}
 	plan := RestorePlan{
 		ArchivePath:         archivePath,
 		SizeBytes:           size,
@@ -302,6 +305,21 @@ func loadDatabaseContents(ctx context.Context, opts ApplyOptions, manifest Manif
 	for _, name := range schemaTables {
 		if _, err := conn.Exec(ctx, fmt.Sprintf(`ALTER TABLE %s DISABLE TRIGGER USER`, quoteIdentifier(name))); err != nil {
 			return fmt.Errorf("disable triggers on %s: %w", name, err)
+		}
+	}
+
+	// The archive is authoritative, including empty tables. Migration-created
+	// singleton rows in the NEW public schema (for example activity retention)
+	// must not collide with COPY. The prior live schema was renamed and stays
+	// intact for rollback. Never clear Goose, caller-provided identifiers, or
+	// dependent tables outside this verified set.
+	if len(schemaTables) > 0 {
+		staged := make([]string, 0, len(schemaTables))
+		for _, n := range schemaTables {
+			staged = append(staged, "public."+quoteIdentifier(n))
+		}
+		if _, err := conn.Exec(ctx, "TRUNCATE TABLE "+strings.Join(staged, ", ")); err != nil {
+			return fmt.Errorf("clear staged seed data: %w", err)
 		}
 	}
 
