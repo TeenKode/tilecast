@@ -4,7 +4,7 @@ Run `bash deploy/fork/update.sh` from the checkout to install the latest verifie
 
 The updater makes a database backup and pins the current server image before pulling the new image. After Compose reports the new server healthy, it retains the current image and the preceding image, tagged `tilecast-rollback:<project>-previous`. Reinstalling the same image retains the existing previous tag. Older fork image references are removed without force; failed removals are reported. A failed update does not run cleanup. The updater does not remove volumes, database backups, or PostgreSQL images.
 
-The previous image is a local recovery aid, not an automatic rollback. Database migrations may require restoring the matching database backup before starting an older server.
+The previous image is a local recovery aid, not an automatic rollback. Database migrations may require restoring the matching database backup before starting an older server. Before testing the integration, follow the [backup, pilot and manual Linux reinstall checklist](integration-acceptance.md).
 
 The fork Compose override caps JSON logs for the server and PostgreSQL at 10 MB per file and three files per container. Existing containers need to be recreated with the same Compose project and environment to apply these settings. No volume removal is needed.
 

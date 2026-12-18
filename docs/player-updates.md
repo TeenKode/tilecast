@@ -1,10 +1,11 @@
 # GitHub Player updates
 
-Tilecast distributes Android APKs, Tilecast Edge release archives, and
-Windows Player MSIX packages through signed published releases at
-`gbyo/tilecast`. The Linux AppImage Player is retired starting with Tilecast
-1.6. Historical signed AppImage releases remain importable for recovery of
-existing installations. No Google Play, Amazon Developer,
+Upstream Tilecast publishes signed Android APKs, Tilecast Edge release archives
+and Windows Player MSIX packages at `gbyo/tilecast`. This fork's fixed GitHub
+release source is `TeenKode/tilecast`. Studio can also verify direct uploads
+under the Server's release trust policy. The Linux AppImage Player is retired
+starting with Tilecast 1.6. Historical signed AppImage releases remain importable
+for recovery of existing installations. No Google Play, Amazon Developer,
 or paid Android developer account is required. Unknown-app installation remains
 an optional, one-time local Android permission. On Android 12 and newer, eligible
 signed self-updates request Android's supported unattended-update mode. Older
