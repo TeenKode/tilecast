@@ -151,8 +151,8 @@ function scheduleSchema(kind: InstanceKind) {
           uniqueItems: true,
           items: { type: "integer", minimum: 0, maximum: 6 },
         },
-        startTime: { type: "string", pattern: timePattern },
-        endTime: { type: "string", pattern: timePattern },
+        startTime: { type: "string", pattern: timeOfDayPattern().source },
+        endTime: { type: "string", pattern: timeOfDayPattern().source },
       },
     };
   return null;

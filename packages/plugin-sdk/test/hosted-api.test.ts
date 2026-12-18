@@ -41,6 +41,17 @@ it("validates instance responses and exposes secret states without write fields"
     updatedAt: "2026-06-01T12:00:00Z",
   };
   expect(validate(response), JSON.stringify(validate.errors)).toBe(true);
+  // Weekly placement windows keep their minute-only contract. An opt-in
+  // on a plugin's own clock field must not change these generic controls.
+  for (const key of ["startTime", "endTime"]) {
+    expect(
+      validate({
+        ...response,
+        schedule: { ...response.schedule, [key]: "08:00:37" },
+      }),
+      key,
+    ).toBe(false);
+  }
   expect(validate({ ...response, secrets: { token: "value" } })).toBe(false);
   expect(validate({ ...response, clearSecrets: ["token"] })).toBe(false);
   expect(validate({ ...response, expectedRevision: 1 })).toBe(false);
