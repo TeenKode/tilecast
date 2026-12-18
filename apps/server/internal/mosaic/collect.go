@@ -860,7 +860,7 @@ func (c *collector) features(ctx context.Context, report *Report, window Window)
 	if err := c.groupCounts(ctx, report, "features.content.videoCodecs", `SELECT COALESCE(video_codec,''), count(*) FROM assets WHERE deleted_at IS NULL AND type='video' AND video_codec IS NOT NULL GROUP BY 1`, videoCodecFamily); err != nil {
 		return err
 	}
-	if err := c.groupCounts(ctx, report, "features.widgets", `SELECT w.provider, count(*) FROM widgets w JOIN assets a ON a.id = w.asset_id WHERE a.deleted_at IS NULL GROUP BY 1`, nil); err != nil {
+	if err := c.groupCounts(ctx, report, "features.widgets", `SELECT w.provider, count(*) FROM widgets w JOIN assets a ON a.id = w.asset_id WHERE a.deleted_at IS NULL GROUP BY 1`, widgetMetricKey); err != nil {
 		return err
 	}
 	if err := c.groupCounts(ctx, report, "features.dataSources", `SELECT provider, count(*) FROM data_sources WHERE deleted_at IS NULL AND NOT system_managed GROUP BY 1`, nil); err != nil {
@@ -940,6 +940,16 @@ func (c *collector) features(ctx context.Context, report *Report, window Window)
 
 // groupCounts runs a (key, count) query and folds keys outside the metric's
 // allowlist into "other", or drops them when the vocabulary has no "other".
+// The fork's local stream widget is intentionally not an outbound provider
+// identifier. Preserve the published collector vocabulary and its consent
+// policy: its count joins the already-supported aggregate "other" bucket.
+func widgetMetricKey(provider string) string {
+	if provider == "video-stream" {
+		return OtherValue
+	}
+	return provider
+}
+
 func (c *collector) groupCounts(ctx context.Context, report *Report, metricID, query string, mapKey func(string) string, args ...any) error {
 	metric, ok := c.registry.Metric(metricID)
 	if !ok {

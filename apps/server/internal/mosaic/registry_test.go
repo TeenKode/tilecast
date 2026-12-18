@@ -44,6 +44,22 @@ func TestRegistryMatchesContract(t *testing.T) {
 // Built-in vocabularies are allowlists of public, first-party identifiers.
 // A new release Widget, Data Source, bundled plugin or Player capability must
 // be registered (and reviewed) before Mosaic can name it.
+func TestForkStreamWidgetUsesExistingAnonymousBucket(t *testing.T) {
+	allowed := DefaultRegistry().Vocabulary("widget")
+	if contains(allowed, "video-stream") {
+		t.Fatal("fork-only provider became an outbound metric key")
+	}
+	if widgetMetricKey("unknown-new-provider") != "unknown-new-provider" {
+		t.Fatal("unreviewed catalog providers must still fail coverage")
+	}
+	result := counts{}
+	result.add(allowed, widgetMetricKey("website"), 2)
+	result.add(allowed, widgetMetricKey("video-stream"), 3)
+	if len(result) != 2 || result["website"] != 2 || result[OtherValue] != 3 {
+		t.Fatalf("unexpected reported counts: %v", result)
+	}
+}
+
 func TestVocabulariesCoverReleaseCatalog(t *testing.T) {
 	registry := DefaultRegistry()
 	catalog, err := contentdefs.Load()
@@ -51,7 +67,7 @@ func TestVocabulariesCoverReleaseCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, widget := range catalog.Widgets {
-		if !contains(registry.Vocabulary("widget"), widget.ID) {
+		if !contains(registry.Vocabulary("widget"), widgetMetricKey(widget.ID)) {
 			t.Errorf("release Widget %q is not in the widget vocabulary", widget.ID)
 		}
 	}
