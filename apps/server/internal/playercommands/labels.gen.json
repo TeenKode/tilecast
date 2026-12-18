@@ -1,16 +1,6 @@
 {
   "schemaVersion": 1,
-  "languages": [
-    "en",
-    "es",
-    "ru",
-    "fr",
-    "hi",
-    "pt",
-    "bn",
-    "zh",
-    "nl"
-  ],
+  "languages": ["en", "es", "ru", "fr", "hi", "pt", "bn", "zh", "nl"],
   "messages": {
     "en": {
       "groups.playback": "Playback",

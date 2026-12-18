@@ -247,9 +247,14 @@ paths:
       operationId: installableLinuxPlayerRelease
       description: >-
         Public. Read the cached Linux player release metadata.
+      parameters:
+        - in: query
+          name: sha256
+          description: Exact legacy artifact digest. Required when different stable verified artifacts are cached.
+          schema: { type: string, pattern: "^[a-f0-9]{64}$" }
       responses:
         "200":
-          description: Latest stable, verified, cached Linux Player release metadata
+          description: Selected stable, verified, cached Linux Player release metadata
           content:
             application/json:
               schema:
@@ -260,26 +265,48 @@ paths:
                     {
                       $ref: "#/components/schemas/InstallableLinuxPlayerRelease",
                     }
-        "404": { description: No installable Linux Player release is cached }
+        "400": { description: Invalid digest selector }
+        "404":
+          { description: No matching verified stable Linux artifact is cached }
+        "409":
+          { description: More than one artifact matches an unpinned request }
   /api/v1/install/linux/artifact:
     get:
       operationId: installableLinuxPlayerArtifact
       description: >-
         Public. Download the verified Linux player AppImage.
+      parameters:
+        - in: query
+          name: sha256
+          description: Exact legacy artifact digest. Required when different stable verified artifacts are cached.
+          schema: { type: string, pattern: "^[a-f0-9]{64}$" }
       responses:
         "200":
           description: Verified Linux Player AppImage
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
-        "404": { description: No installable Linux Player release is cached }
+        "400": { description: Invalid digest selector }
+        "404":
+          { description: No matching verified stable Linux artifact is cached }
+        "409":
+          { description: More than one artifact matches an unpinned request }
     head:
       operationId: headInstallableLinuxPlayerArtifact
       description: >-
         Public. Inspect the verified Linux player AppImage without downloading it.
+      parameters:
+        - in: query
+          name: sha256
+          description: Exact legacy artifact digest. Required when different stable verified artifacts are cached.
+          schema: { type: string, pattern: "^[a-f0-9]{64}$" }
       responses:
         "200": { description: Verified Linux Player AppImage metadata }
-        "404": { description: No installable Linux Player release is cached }
+        "400": { description: Invalid digest selector }
+        "404":
+          { description: No matching verified stable Linux artifact is cached }
+        "409":
+          { description: More than one artifact matches an unpinned request }
   /api/v1/install/edge:
     get:
       operationId: edgeInstallAvailability

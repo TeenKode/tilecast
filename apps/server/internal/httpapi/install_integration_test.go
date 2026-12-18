@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -27,12 +28,16 @@ import (
 // Linux release in Studio produces.
 func cacheLinuxRelease(t *testing.T, env activityTestEnvironment, root string, body []byte) string {
 	t.Helper()
+	return cacheFixtureLegacyRelease(t, env, root, body, 12000, "0.12.0")
+}
+func cacheFixtureLegacyRelease(t *testing.T, env activityTestEnvironment, root string, body []byte, code int64, name string) string {
+	t.Helper()
 	digest := sha256.Sum256(body)
 	hash := hex.EncodeToString(digest[:])
 	id := uuid.New()
 	if _, err := env.pool.Exec(context.Background(), `INSERT INTO player_releases(id,github_release_id,github_tag,channel,version_code,version_name,application_id,minimum_sdk,published_at,apk_name,apk_size,apk_sha256,signing_certificate_sha256,manifest,manifest_signature,apk_download_url,cache_status,verification_status,platform,player_family)
-		VALUES($1,$2,$3,'stable',12000,'0.12.0',NULL,NULL,now(),'tilecast-player.AppImage',$4,$5,'','{}'::jsonb,'','https://example.invalid/artifact','cached','verified','linux','electron-linux')`,
-		id, int64(4210), "player-linux-v0.12.0", int64(len(body)), hash); err != nil {
+		VALUES($1,$2,$3,'stable',$6,$7,NULL,NULL,now(),'tilecast-player.AppImage',$4,$5,'','{}'::jsonb,'','https://example.invalid/artifact','cached','verified','linux','electron-linux')`,
+		id, code, fmt.Sprintf("fixture-linux-%d", code), int64(len(body)), hash, code, name); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, id.String()+".appimage"), body, 0o600); err != nil {
@@ -618,6 +623,68 @@ func TestPlayerSetupOptionsAndPinnedDownload(t *testing.T) {
 			if w := download(id); w.Code != http.StatusNotFound {
 				t.Fatalf("%s served status %d", id, w.Code)
 			}
+		}
+	})
+}
+
+func TestLegacyLinuxSelectsExactInstalledBytesOrRefusesUnknownAndAmbiguous(t *testing.T) {
+	withActivityDatabase(t, func(env activityTestEnvironment) {
+		root := t.TempDir()
+		env.server.updates = newTestUpdateService(t, env, root)
+		const installed = "synthetic original family payload"
+		const different = "synthetic other family payload"
+		pin := cacheFixtureLegacyRelease(t, env, root, []byte(installed), 11000, "older-tested")
+		other := cacheFixtureLegacyRelease(t, env, root, []byte(different), 91000, "newer-other")
+		cacheFixtureLegacyRelease(t, env, root, []byte(installed), 91001, "duplicate exact bytes")
+		for _, tc := range []struct {
+			query  string
+			status int
+			want   string
+		}{
+			{"", 409, ""}, {"?sha256=" + pin, 200, installed}, {"?sha256=" + other, 200, different}, {"?sha256=" + strings.Repeat("0", 64), 404, ""},
+			{"?sha256=", 400, ""}, {"?sha256=invalid", 400, ""}, {"?sha256=" + strings.ToUpper(pin), 400, ""}, {"?sha256=" + pin + "&sha256=" + other, 400, ""},
+		} {
+			t.Run(tc.query, func(t *testing.T) {
+				m := httptest.NewRecorder()
+				env.server.installableLinuxRelease(m, httptest.NewRequest("GET", "/api/v1/install/linux"+tc.query, nil))
+				if m.Code != tc.status {
+					t.Fatalf("metadata: got %d: %s", m.Code, m.Body.String())
+				}
+				path := "/api/v1/install/linux/artifact" + tc.query
+				if tc.want != "" {
+					var response struct {
+						Data struct {
+							Digest string `json:"sha256"`
+							URL    string `json:"artifactUrl"`
+							Size   int    `json:"sizeBytes"`
+						} `json:"data"`
+					}
+					if err := json.Unmarshal(m.Body.Bytes(), &response); err != nil {
+						t.Fatal(err)
+					}
+					if !strings.HasSuffix(response.Data.URL, path) || response.Data.Size != len(tc.want) || response.Data.Digest != strings.TrimPrefix(tc.query, "?sha256=") {
+						t.Fatalf("unpinned metadata: %+v", response.Data)
+					}
+				}
+				a := httptest.NewRecorder()
+				env.server.installableLinuxArtifact(a, httptest.NewRequest("GET", path, nil))
+				if a.Code != tc.status || tc.want != "" && a.Body.String() != tc.want {
+					t.Fatalf("artifact: %d %s", a.Code, a.Body.String())
+				}
+				if tc.status != 200 && (strings.Contains(a.Body.String(), installed) || strings.Contains(a.Body.String(), different)) {
+					t.Fatal("unexpected bytes on refusal")
+				}
+			})
+		}
+		// A single distinct digest (irrespective of equivalent catalog records)
+		// remains available to old unpinned discovery clients.
+		if _, err := env.pool.Exec(context.Background(), `DELETE FROM player_releases WHERE apk_sha256=$1`, other); err != nil {
+			t.Fatal(err)
+		}
+		m := httptest.NewRecorder()
+		env.server.installableLinuxRelease(m, httptest.NewRequest("GET", "/api/v1/install/linux", nil))
+		if m.Code != 200 || !strings.Contains(m.Body.String(), "/api/v1/install/linux/artifact?sha256="+pin) {
+			t.Fatalf("single identity: %d %s", m.Code, m.Body.String())
 		}
 	})
 }

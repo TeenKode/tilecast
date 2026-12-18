@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -243,16 +244,46 @@ func (s *server) playerServiceUnit(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(raw)
 }
 
-// installableLinuxRelease reports the build the installer will fetch, so the
-// script can verify what it downloaded before it installs it.
+// A no-pin lookup remains compatible only when the cache has one distinct
+// stable verified artifact. A pin issued for metadata applies to its download.
+func (s *server) selectLegacyLinux(w http.ResponseWriter, r *http.Request) (updates.InstallableRelease, bool) {
+	var pin string
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err == nil {
+		if pins, present := query["sha256"]; present {
+			if len(pins) == 1 && len(pins[0]) == 64 && strings.ToLower(pins[0]) == pins[0] {
+				_, err = hex.DecodeString(pins[0])
+				pin = pins[0]
+			} else {
+				err = errors.New("invalid digest")
+			}
+		}
+	}
+	if err != nil {
+		writeError(w, 400, "invalid_artifact_digest", "Provide a single lowercase SHA-256 digest.")
+		return updates.InstallableRelease{}, false
+	}
+	release, err := s.updates.InstallableLegacyLinux(r.Context(), pin)
+	switch {
+	case err == nil:
+		return release, true
+	case errors.Is(err, updates.ErrNoLegacyLinuxArtifact):
+		writeError(w, 404, "player_release_not_cached", "No matching cached, verified stable Linux player artifact is available.")
+	case errors.Is(err, updates.ErrAmbiguousLegacyLinuxArtifact):
+		writeError(w, 409, "ambiguous_legacy_artifact", "Multiple historical artifacts are cached; specify the SHA-256 of the exact installed legacy player.")
+	default:
+		s.internalError(w, r, err)
+	}
+	return updates.InstallableRelease{}, false
+}
+
 func (s *server) installableLinuxRelease(w http.ResponseWriter, r *http.Request) {
 	base, ok := s.requireInstallBaseURL(w, r)
 	if !ok {
 		return
 	}
-	release, err := s.updates.LatestInstallableLinux(r.Context())
-	if err != nil {
-		writeError(w, 404, "player_release_not_cached", "No cached, verified Linux player release is available. Download one in Settings → Player releases.")
+	release, ok := s.selectLegacyLinux(w, r)
+	if !ok {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"data": map[string]any{
@@ -261,14 +292,13 @@ func (s *server) installableLinuxRelease(w http.ResponseWriter, r *http.Request)
 		"versionCode": release.VersionCode,
 		"sizeBytes":   release.SizeBytes,
 		"sha256":      release.SHA256,
-		"artifactUrl": base + "/api/v1/install/linux/artifact",
+		"artifactUrl": base + "/api/v1/install/linux/artifact?sha256=" + release.SHA256,
 	}})
 }
 
 func (s *server) installableLinuxArtifact(w http.ResponseWriter, r *http.Request) {
-	release, err := s.updates.LatestInstallableLinux(r.Context())
-	if err != nil {
-		writeError(w, 404, "player_release_not_cached", "No cached, verified Linux player release is available.")
+	release, ok := s.selectLegacyLinux(w, r)
+	if !ok {
 		return
 	}
 	file, err := os.Open(release.Path)

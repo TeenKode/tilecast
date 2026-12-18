@@ -1,16 +1,6 @@
 {
   "schemaVersion": 1,
-  "languages": [
-    "en",
-    "es",
-    "ru",
-    "fr",
-    "hi",
-    "pt",
-    "bn",
-    "zh",
-    "nl"
-  ],
+  "languages": ["en", "es", "ru", "fr", "hi", "pt", "bn", "zh", "nl"],
   "groups": [
     {
       "id": "home",
@@ -89,11 +79,7 @@
       "icon": "home",
       "order": 0,
       "placement": "primary",
-      "requirement": [
-        [
-          "screen.read"
-        ]
-      ],
+      "requirement": [["screen.read"]],
       "labels": {
         "en": "Overview",
         "es": "Resumen",
@@ -113,11 +99,7 @@
       "icon": "screens",
       "order": 10,
       "placement": "primary",
-      "requirement": [
-        [
-          "screen.read"
-        ]
-      ],
+      "requirement": [["screen.read"]],
       "labels": {
         "en": "Fleet",
         "es": "Flota",
@@ -137,11 +119,7 @@
       "icon": "groups",
       "order": 20,
       "placement": "more",
-      "requirement": [
-        [
-          "screen.read"
-        ]
-      ],
+      "requirement": [["screen.read"]],
       "labels": {
         "en": "Display Groups",
         "es": "Grupos de pantallas",
@@ -161,11 +139,7 @@
       "icon": "media",
       "order": 10,
       "placement": "primary",
-      "requirement": [
-        [
-          "media.read"
-        ]
-      ],
+      "requirement": [["media.read"]],
       "labels": {
         "en": "Media",
         "es": "Multimedia",
@@ -184,11 +158,7 @@
       "icon": "widgets",
       "order": 20,
       "placement": "more",
-      "requirement": [
-        [
-          "widget.read"
-        ]
-      ],
+      "requirement": [["widget.read"]],
       "labels": {
         "en": "Widgets",
         "ru": "Виджеты"
@@ -201,11 +171,7 @@
       "icon": "data",
       "order": 30,
       "placement": "more",
-      "requirement": [
-        [
-          "datasource.read"
-        ]
-      ],
+      "requirement": [["datasource.read"]],
       "labels": {
         "en": "Data Sources",
         "es": "Fuentes de datos",
@@ -225,11 +191,7 @@
       "icon": "playlists",
       "order": 10,
       "placement": "more",
-      "requirement": [
-        [
-          "playlist.read"
-        ]
-      ],
+      "requirement": [["playlist.read"]],
       "labels": {
         "en": "Playlists",
         "es": "Listas de reproducción",
@@ -248,11 +210,7 @@
       "icon": "layouts",
       "order": 20,
       "placement": "more",
-      "requirement": [
-        [
-          "layout.read"
-        ]
-      ],
+      "requirement": [["layout.read"]],
       "labels": {
         "en": "Layouts",
         "es": "Diseños",
@@ -271,11 +229,7 @@
       "icon": "campaigns",
       "order": 30,
       "placement": "more",
-      "requirement": [
-        [
-          "campaign.read"
-        ]
-      ],
+      "requirement": [["campaign.read"]],
       "labels": {
         "en": "Campaigns",
         "es": "Campañas",
@@ -295,11 +249,7 @@
       "icon": "schedules",
       "order": 10,
       "placement": "more",
-      "requirement": [
-        [
-          "schedule.read"
-        ]
-      ],
+      "requirement": [["schedule.read"]],
       "labels": {
         "en": "Schedules",
         "es": "Programaciones",
@@ -319,11 +269,7 @@
       "icon": "plugins",
       "order": 20,
       "placement": "more",
-      "requirement": [
-        [
-          "plugins.use"
-        ]
-      ],
+      "requirement": [["plugins.use"]],
       "labels": {
         "en": "Plugins",
         "es": "Complementos",
@@ -342,11 +288,7 @@
       "icon": "activity",
       "order": 100,
       "placement": "more",
-      "requirement": [
-        [
-          "activity.read"
-        ]
-      ],
+      "requirement": [["activity.read"]],
       "labels": {
         "en": "Activity",
         "es": "Actividad",

@@ -28,3 +28,17 @@ Historical signed AppImage releases are still on [GitHub](https://github.com/gby
 The old Server-provided `/install.sh` endpoint remains for repairing an existing managed AppImage installation. It refuses fresh installation and account creation. Use the original kiosk account, and make a backup of the existing service and Player state before attempting recovery. The [archived instructions for Tilecast 1.5.0](https://github.com/gbyo/tilecast/blob/v1.5.0/apps/docs/src/content/docs/players/install-linux.mdx) describe the historical setup; do not use them to install a new screen.
 
 Keep the original files until an Edge migration is accepted. The migration tool verifies the release and current presentation, preserves screen identity, and can roll back a failed cutover.
+
+### Repair an existing Legacy installation without changing its package
+
+Recovery compares the SHA-256 and size of the already installed AppImage to the
+exact stable, verified cached artifact. Use the recovery script's `--check-only`
+option for a read-only check. A successful service repair does not download,
+replace, chmod or re-sign the player. An unpinned legacy download is refused
+when the cache contains more than one distinct artifact.
+
+If the binary is missing, or only a different release is cached, stop. Restore
+the intended binary from the same original distribution and version, verifying
+its signed manifest and checksum with that distribution's trusted public key.
+A newer version, another project's signer or a matching filename is not a
+substitute. New installations use Edge, not the legacy repair script.

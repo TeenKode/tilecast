@@ -17954,14 +17954,17 @@ export interface operations {
   };
   installableLinuxPlayerRelease: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Exact legacy artifact digest. Required when different stable verified artifacts are cached. */
+        sha256?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description Latest stable, verified, cached Linux Player release metadata */
+      /** @description Selected stable, verified, cached Linux Player release metadata */
       200: {
         headers: {
           [name: string]: unknown;
@@ -17972,8 +17975,22 @@ export interface operations {
           };
         };
       };
-      /** @description No installable Linux Player release is cached */
+      /** @description Invalid digest selector */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description No matching verified stable Linux artifact is cached */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description More than one artifact matches an unpinned request */
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -17983,7 +18000,10 @@ export interface operations {
   };
   installableLinuxPlayerArtifact: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Exact legacy artifact digest. Required when different stable verified artifacts are cached. */
+        sha256?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -17999,8 +18019,22 @@ export interface operations {
           "application/octet-stream": string;
         };
       };
-      /** @description No installable Linux Player release is cached */
+      /** @description Invalid digest selector */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description No matching verified stable Linux artifact is cached */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description More than one artifact matches an unpinned request */
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -18010,7 +18044,10 @@ export interface operations {
   };
   headInstallableLinuxPlayerArtifact: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Exact legacy artifact digest. Required when different stable verified artifacts are cached. */
+        sha256?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -18024,8 +18061,22 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description No installable Linux Player release is cached */
+      /** @description Invalid digest selector */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description No matching verified stable Linux artifact is cached */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description More than one artifact matches an unpinned request */
+      409: {
         headers: {
           [name: string]: unknown;
         };

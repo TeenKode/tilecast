@@ -1,22 +1,10 @@
 {
   "schemaVersion": 1,
-  "languages": [
-    "en",
-    "es",
-    "ru",
-    "fr",
-    "hi",
-    "pt",
-    "bn",
-    "zh",
-    "nl"
-  ],
+  "languages": ["en", "es", "ru", "fr", "hi", "pt", "bn", "zh", "nl"],
   "groups": [
     {
       "id": "playback",
-      "prefixes": [
-        "player.playback."
-      ],
+      "prefixes": ["player.playback."],
       "title": {
         "en": "Playback",
         "es": "Reproducción",
@@ -42,10 +30,7 @@
     },
     {
       "id": "storage",
-      "prefixes": [
-        "player.cache.",
-        "player.download."
-      ],
+      "prefixes": ["player.cache.", "player.download."],
       "title": {
         "en": "Storage and downloads",
         "es": "Almacenamiento y descargas",
@@ -71,10 +56,7 @@
     },
     {
       "id": "sync",
-      "prefixes": [
-        "player.sync.",
-        "player.identify."
-      ],
+      "prefixes": ["player.sync.", "player.identify."],
       "title": {
         "en": "Synchronization",
         "es": "Sincronización",
@@ -100,9 +82,7 @@
     },
     {
       "id": "websites",
-      "prefixes": [
-        "player.website."
-      ],
+      "prefixes": ["player.website."],
       "title": {
         "en": "Websites",
         "es": "Sitios web",
@@ -127,11 +107,7 @@
     },
     {
       "id": "reliability",
-      "prefixes": [
-        "reliability.",
-        "managed_kiosk.",
-        "linux_kiosk."
-      ],
+      "prefixes": ["reliability.", "managed_kiosk.", "linux_kiosk."],
       "title": {
         "en": "Reliability and kiosk",
         "es": "Fiabilidad y quiosco",
@@ -157,9 +133,7 @@
     },
     {
       "id": "power",
-      "prefixes": [
-        "power."
-      ],
+      "prefixes": ["power."],
       "title": {
         "en": "Active hours and power",
         "es": "Horario activo y energía",
@@ -185,9 +159,7 @@
     },
     {
       "id": "accessibility",
-      "prefixes": [
-        "accessibility."
-      ],
+      "prefixes": ["accessibility."],
       "title": {
         "en": "Accessibility control",
         "es": "Control de accesibilidad",
@@ -213,9 +185,7 @@
     },
     {
       "id": "updates",
-      "prefixes": [
-        "player.update."
-      ],
+      "prefixes": ["player.update."],
       "title": {
         "en": "Player updates",
         "es": "Actualizaciones del reproductor",
@@ -240,9 +210,7 @@
       }
     }
   ],
-  "dedicatedKeys": [
-    "edge.airplay.beta_enabled"
-  ],
+  "dedicatedKeys": ["edge.airplay.beta_enabled"],
   "definitions": {
     "player.playback.default_fit_mode": {
       "title": {
@@ -736,6 +704,54 @@
         "nl": "Alleen Android Power Assist; Linux toont het geconfigureerde oppervlak buiten kantooruren en vraagt ​​niet om de slaapstand van het besturingssysteem."
       }
     },
+    "power.android_sleep_method": {
+      "title": {
+        "en": "Android sleep method",
+        "es": "Método de suspensión de Android",
+        "ru": "Способ перехода в сон на Android",
+        "fr": "Méthode de mise en veille Android",
+        "hi": "Android को स्लीप में भेजने का तरीका",
+        "pt": "Método de suspensão do Android",
+        "bn": "Android স্লিপ পদ্ধতি",
+        "zh": "Android 休眠方式",
+        "nl": "Android-slaapmethode"
+      },
+      "description": {
+        "en": "Choose the Android sleep method. Automatic keeps existing behavior. CVTE fake standby requires compatible firmware and local ADB.",
+        "es": "Elige el método de suspensión de Android. Automático conserva el comportamiento actual. La espera CVTE requiere firmware compatible y ADB local.",
+        "ru": "Выберите способ перехода в сон на Android. Автоматический режим сохраняет текущее поведение. CVTE требует совместимой прошивки и локального ADB.",
+        "fr": "Choisissez comment Android se met en veille. Le mode automatique conserve le comportement actuel. La veille simulée CVTE nécessite un micrologiciel compatible et ADB local.",
+        "hi": "Android को स्लीप में भेजने का तरीका चुनें। स्वचालित विकल्प मौजूदा व्यवहार बनाए रखता है। CVTE स्टैंडबाय सिमुलेशन के लिए संगत फ़र्मवेयर और स्थानीय ADB चाहिए।",
+        "pt": "Escolha como suspender o Android. A opção Automático mantém o comportamento atual. O modo de espera simulado CVTE requer firmware compatível e ADB local.",
+        "bn": "Android কীভাবে স্লিপ মোডে যাবে তা বেছে নিন। স্বয়ংক্রিয় মোড বর্তমান আচরণ বজায় রাখে। CVTE সিমুলেটেড স্ট্যান্ডবাইয়ের জন্য উপযুক্ত ফার্মওয়্যার ও লোকাল ADB প্রয়োজন।",
+        "zh": "选择 Android 的休眠方式。“自动”保留当前行为。CVTE 模拟待机需要兼容的固件和本地 ADB。",
+        "nl": "Kies hoe Android in de slaapstand gaat. Automatisch behoudt het huidige gedrag. Voor gesimuleerde CVTE-stand-by zijn compatibele firmware en lokale ADB vereist."
+      }
+    },
+    "power.android_wake_method": {
+      "title": {
+        "en": "Android wake method",
+        "es": "Método de activación de Android",
+        "ru": "Способ пробуждения Android",
+        "fr": "Méthode de sortie de veille Android",
+        "hi": "Android को स्लीप से जगाने का तरीका",
+        "pt": "Método de ativação do Android",
+        "bn": "Android জাগানোর পদ্ধতি",
+        "zh": "Android 唤醒方式",
+        "nl": "Android-ontwaakmethode"
+      },
+      "description": {
+        "en": "Choose the Android wake method. For CVTE fake standby, select CVTE for both sleep and wake. Scheduled wake depends on firmware alarms.",
+        "es": "Elige el método de activación de Android. Para la espera CVTE, selecciona CVTE para suspensión y activación. La activación programada depende de las alarmas del firmware.",
+        "ru": "Выберите способ пробуждения Android. Для режима ожидания CVTE выберите CVTE и для сна, и для пробуждения. Пробуждение по расписанию зависит от таймеров прошивки.",
+        "fr": "Choisissez comment Android sort de veille. Pour la veille simulée CVTE, sélectionnez CVTE pour la mise en veille et le réveil. Le réveil programmé dépend des alarmes du micrologiciel.",
+        "hi": "Android को जगाने का तरीका चुनें। CVTE स्टैंडबाय सिमुलेशन के लिए स्लीप और वेक, दोनों में CVTE चुनें। तय समय पर जागना फ़र्मवेयर के अलार्म पर निर्भर है।",
+        "pt": "Escolha como ativar o Android. Para o modo de espera simulado CVTE, selecione CVTE para suspender e ativar. A ativação programada depende dos alarmes do firmware.",
+        "bn": "Android কীভাবে জেগে উঠবে তা বেছে নিন। CVTE সিমুলেটেড স্ট্যান্ডবাইয়ের জন্য স্লিপ ও জাগানো দুটিতেই CVTE বেছে নিন। নির্ধারিত সময়ে জাগানো ফার্মওয়্যারের অ্যালার্মের ওপর নির্ভর করে।",
+        "zh": "选择 Android 的唤醒方式。使用 CVTE 模拟待机时，休眠和唤醒均应选择 CVTE。定时唤醒取决于固件的闹钟功能。",
+        "nl": "Kies hoe Android ontwaakt. Selecteer CVTE voor zowel slapen als ontwaken als je gesimuleerde CVTE-stand-by gebruikt. Gepland ontwaken is afhankelijk van de firmwarealarmen."
+      }
+    },
     "power.outside_active_hours_display": {
       "title": {
         "en": "Outside active hours",
@@ -1028,6 +1044,39 @@
     }
   },
   "enumValues": {
+    "accessibility": {
+      "en": "Accessibility lock screen",
+      "es": "Accesibilidad (bloqueo de pantalla)",
+      "ru": "Специальные возможности (блокировка экрана)",
+      "fr": "Verrouillage par le service d’accessibilité",
+      "hi": "सुलभता सेवा से स्क्रीन लॉक",
+      "pt": "Bloqueio de tela por acessibilidade",
+      "bn": "অ্যাক্সেসিবিলিটি দিয়ে স্ক্রিন লক",
+      "zh": "通过无障碍服务锁屏",
+      "nl": "Scherm vergrendelen via toegankelijkheid"
+    },
+    "activity": {
+      "en": "Launch Tilecast Activity",
+      "es": "Abrir Tilecast",
+      "ru": "Запустить окно Tilecast",
+      "fr": "Lancer l’activité Tilecast",
+      "hi": "Tilecast Activity शुरू करें",
+      "pt": "Iniciar a atividade do Tilecast",
+      "bn": "Tilecast Activity চালু করুন",
+      "zh": "启动 Tilecast Activity",
+      "nl": "Tilecast-activiteit starten"
+    },
+    "auto": {
+      "en": "Automatic (stock Android behavior)",
+      "es": "Automático (comportamiento estándar de Android)",
+      "ru": "Автоматически (штатный способ Android)",
+      "fr": "Automatique (comportement Android par défaut)",
+      "hi": "स्वचालित (Android का डिफ़ॉल्ट व्यवहार)",
+      "pt": "Automático (comportamento padrão do Android)",
+      "bn": "স্বয়ংক্রিয় (Android-এর ডিফল্ট আচরণ)",
+      "zh": "自动（Android 默认行为）",
+      "nl": "Automatisch (standaardgedrag van Android)"
+    },
     "beta": {
       "en": "Beta",
       "ru": "Бета",
@@ -1047,6 +1096,17 @@
       "bn": "কালো স্ক্রিন",
       "zh": "黑屏",
       "nl": "Zwart scherm"
+    },
+    "black_screen": {
+      "en": "Black screen (panel stays powered)",
+      "es": "Pantalla negra (panel encendido)",
+      "ru": "Чёрный экран (подсветка остаётся включённой)",
+      "fr": "Écran noir (la dalle reste alimentée)",
+      "hi": "काली स्क्रीन (पैनल चालू रहता है)",
+      "pt": "Tela preta (o painel permanece ligado)",
+      "bn": "কালো স্ক্রিন (প্যানেল চালু থাকবে)",
+      "zh": "黑屏（面板仍通电）",
+      "nl": "Zwart scherm (het paneel blijft ingeschakeld)"
     },
     "bouncing_logo": {
       "en": "Bouncing Tilecast logo",
@@ -1091,6 +1151,28 @@
       "bn": "কাস্টম লেখা",
       "zh": "自定义文本",
       "nl": "Aangepaste tekst"
+    },
+    "cvte": {
+      "en": "CVTE fake standby (local ADB)",
+      "es": "CVTE fake standby (ADB local)",
+      "ru": "CVTE fake standby (локальный ADB)",
+      "fr": "Veille simulée CVTE (ADB local)",
+      "hi": "CVTE स्टैंडबाय सिमुलेशन (स्थानीय ADB)",
+      "pt": "Modo de espera simulado CVTE (ADB local)",
+      "bn": "CVTE সিমুলেটেড স্ট্যান্ডবাই (লোকাল ADB)",
+      "zh": "CVTE 模拟待机（本地 ADB）",
+      "nl": "Gesimuleerde CVTE-stand-by (lokale ADB)"
+    },
+    "device_policy": {
+      "en": "Device Policy (device owner)",
+      "es": "Política del dispositivo (administrador)",
+      "ru": "Device Policy (администратор устройства)",
+      "fr": "Stratégie d’appareil (propriétaire de l’appareil)",
+      "hi": "डिवाइस नीति (डिवाइस का स्वामी)",
+      "pt": "Política do dispositivo (proprietário do dispositivo)",
+      "bn": "ডিভাইস নীতি (ডিভাইসের মালিক)",
+      "zh": "设备策略（设备所有者）",
+      "nl": "Apparaatbeleid (apparaateigenaar)"
     },
     "disabled": {
       "en": "Disabled",
@@ -1167,6 +1249,17 @@
       "bn": "প্রসারিত করুন",
       "zh": "拉伸",
       "nl": "Strek"
+    },
+    "wake_lock": {
+      "en": "Wake Lock (firmware dependent)",
+      "es": "Wake Lock (según el firmware)",
+      "ru": "Wake Lock (зависит от прошивки)",
+      "fr": "Wake Lock (selon le micrologiciel)",
+      "hi": "Wake Lock (फ़र्मवेयर पर निर्भर)",
+      "pt": "Wake Lock (depende do firmware)",
+      "bn": "Wake Lock (ফার্মওয়্যারের ওপর নির্ভরশীল)",
+      "zh": "Wake Lock（取决于固件）",
+      "nl": "Wake Lock (afhankelijk van firmware)"
     }
   }
 }

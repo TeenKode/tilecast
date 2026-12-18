@@ -76,6 +76,16 @@ pub struct TelemetryGauges {
     pub display_resolution: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_refresh_hz: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_link_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wifi_signal_dbm: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wifi_link_speed_mbps: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery_percent: Option<i32>,
 }
 
 /// One second of observation.

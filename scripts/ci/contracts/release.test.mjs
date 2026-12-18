@@ -74,6 +74,16 @@ test("a coordinated release is a manual dispatch, never a tag push", () => {
   }
 });
 
+test("the source mirror cannot publish on this fork or turn tags into releases", () => {
+  const mirror = workflow("mirror.yml");
+  assert.deepEqual(mirror.on.push.branches, ["main"]);
+  assert.equal(mirror.on.push.tags, undefined);
+  assert.deepEqual(mirror.on.release.types, ["published"]);
+  assert.ok(mirror.on.schedule.length > 0);
+  assert.deepEqual(mirror.permissions, { contents: "read" });
+  assert.equal(mirror.jobs.mirror.if, "github.repository == 'gbyo/tilecast'");
+});
+
 test("all releases serialize through one global group", () => {
   const release = workflow("release.yml");
   // A per-version group would let two releases race the shared aliases or
@@ -952,5 +962,22 @@ test("Managed publication requires the read-only immutability preflight before c
   assert.ok(
     publish.run.indexOf("github_release.py publish") <
       publish.run.indexOf(".immutable == true"),
+  );
+});
+
+test("fork wiki writes require an explicit manual run on fork main", () => {
+  const wiki = workflow("sync-wiki.yml");
+  assert.deepEqual(Object.keys(wiki.on).sort(), ["push", "workflow_dispatch"]);
+  assert.deepEqual(wiki.on.push.branches, ["main"]);
+  assert.deepEqual(wiki.on.push.paths, [
+    "wiki/**",
+    ".github/workflows/sync-wiki.yml",
+  ]);
+  assert.deepEqual(wiki.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(wiki.jobs), ["sync"]);
+  assert.deepEqual(wiki.jobs.sync.permissions, { contents: "write" });
+  assert.equal(
+    wiki.jobs.sync.if.trim(),
+    "github.repository == 'gbyo/tilecast' || (github.repository == 'TeenKode/tilecast' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')",
   );
 });

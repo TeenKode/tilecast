@@ -1005,21 +1005,43 @@ type InstallableRelease struct {
 	Path        string
 }
 
-// LatestInstallableLinux returns the newest stable, verified, cached Linux
-// release. Stable only: a provisioning run is not the place to hand a new
-// signage box a beta. It reports an error when the operator has not cached one
-// yet, which the installer surfaces as an instruction rather than a failure.
-func (s *Service) LatestInstallableLinux(ctx context.Context) (InstallableRelease, error) {
-	var release InstallableRelease
-	err := s.db.QueryRow(ctx, `SELECT id,version_name,version_code,apk_size,apk_sha256 FROM player_releases
-		WHERE player_family=$1 AND channel='stable' AND verification_status='verified' AND cache_status='cached'
-		ORDER BY version_code DESC LIMIT 1`, FamilyElectronLinux).
-		Scan(&release.ID, &release.VersionName, &release.VersionCode, &release.SizeBytes, &release.SHA256)
+var (
+	ErrNoLegacyLinuxArtifact        = errors.New("no cached, verified legacy Linux artifact")
+	ErrAmbiguousLegacyLinuxArtifact = errors.New("multiple distinct cached legacy Linux artifacts")
+)
+
+// InstallableLegacyLinux never infers a retired distribution's identity from its
+// version number. Duplicate catalogue records for identical bytes are harmless.
+func (s *Service) InstallableLegacyLinux(ctx context.Context, sha string) (InstallableRelease, error) {
+	rows, err := s.db.Query(ctx, `SELECT DISTINCT ON (lower(apk_sha256)) id, version_name, version_code, apk_size, lower(apk_sha256)
+ FROM player_releases WHERE player_family=$1 AND channel='stable' AND verification_status='verified'
+ AND cache_status='cached' AND lower(apk_sha256) ~ '^[0-9a-f]{64}$' AND ($2='' OR lower(apk_sha256)=$2)
+ ORDER BY lower(apk_sha256),version_code DESC,id LIMIT 2`, FamilyElectronLinux, sha)
 	if err != nil {
-		return InstallableRelease{}, errors.New("no cached, verified Linux release is available")
+		return InstallableRelease{}, err
 	}
-	release.Path = filepath.Join(s.root, release.ID.String()+artifactSuffix(FamilyElectronLinux))
-	return release, nil
+	defer rows.Close()
+	var releases []InstallableRelease
+	for rows.Next() {
+		var release InstallableRelease
+		if err := rows.Scan(&release.ID, &release.VersionName, &release.VersionCode, &release.SizeBytes, &release.SHA256); err != nil {
+			return InstallableRelease{}, err
+		}
+		releases = append(releases, release)
+	}
+	if err := rows.Err(); err != nil {
+		return InstallableRelease{}, err
+	}
+	switch len(releases) {
+	case 0:
+		return InstallableRelease{}, ErrNoLegacyLinuxArtifact
+	case 1:
+		release := releases[0]
+		release.Path = filepath.Join(s.root, release.ID.String()+artifactSuffix(FamilyElectronLinux))
+		return release, nil
+	default:
+		return InstallableRelease{}, ErrAmbiguousLegacyLinuxArtifact
+	}
 }
 
 // SetupRelease describes a cached, verified stable release available for a

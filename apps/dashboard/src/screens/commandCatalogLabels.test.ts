@@ -1,3 +1,4 @@
+import { format } from "prettier";
 // The Server's Player command catalog (apps/server/internal/playercommands/
 // catalog.json) names each command type. Native clients show its titles,
 // confirmations and parameter labels, which come from Studio's own
@@ -98,8 +99,10 @@ describe("Player command catalog labels", () => {
     expect(required.filter((key) => !lookup(english, key))).toEqual([]);
   });
 
-  it("matches Studio's translations", () => {
-    const labels = `${JSON.stringify(buildLabels(), null, 2)}\n`;
+  it("matches Studio's translations", async () => {
+    const labels = await format(JSON.stringify(buildLabels(), null, 2), {
+      parser: "json",
+    });
     if (process.env.UPDATE_PLAYER_COMMAND_LABELS === "1") {
       writeFileSync(labelsPath, labels);
     }

@@ -196,9 +196,7 @@
           "syncGroupId": null
         }
       ],
-      "unassignedScreenIds": [
-        "00000000-0000-4000-8000-000000000002"
-      ],
+      "unassignedScreenIds": ["00000000-0000-4000-8000-000000000002"],
       "updates": [
         {
           "releaseId": "r1",
@@ -511,9 +509,7 @@
           "syncGroupId": null
         }
       ],
-      "unassignedScreenIds": [
-        "00000000-0000-4000-8000-000000000002"
-      ],
+      "unassignedScreenIds": ["00000000-0000-4000-8000-000000000002"],
       "updates": null
     },
     {
@@ -590,9 +586,7 @@
           "syncGroupId": null
         }
       ],
-      "unassignedScreenIds": [
-        "00000000-0000-4000-8000-000000000001"
-      ],
+      "unassignedScreenIds": ["00000000-0000-4000-8000-000000000001"],
       "updates": null
     },
     {
@@ -910,9 +904,7 @@
           "syncGroupId": null
         }
       ],
-      "unassignedScreenIds": [
-        "00000000-0000-4000-8000-000000000003"
-      ],
+      "unassignedScreenIds": ["00000000-0000-4000-8000-000000000003"],
       "updates": [
         {
           "releaseId": "r1",

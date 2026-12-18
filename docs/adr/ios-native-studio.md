@@ -17,11 +17,11 @@ The app becomes native-first. SwiftUI owns application navigation and the everyd
 
 ### Three layers
 
-| Layer | Owns |
-| --- | --- |
-| Tilecast Server | Business logic, resource state, permissions, capability decisions, validation, commands, events, auditing, and the navigation catalog document |
+| Layer              | Owns                                                                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tilecast Server    | Business logic, resource state, permissions, capability decisions, validation, commands, events, auditing, and the navigation catalog document   |
 | Native SwiftUI app | Application routing, adaptive navigation, resource browsing, everyday management, operational workflows, native menus, search, and presentations |
-| Embedded Studio | Complex authoring, advanced administration, plugin interfaces, unsupported or new functionality, and compatibility with older Servers |
+| Embedded Studio    | Complex authoring, advanced administration, plugin interfaces, unsupported or new functionality, and compatibility with older Servers            |
 
 The app does not have a second API client, authentication implementation, playback resolver, permission model, or domain state machine. Native surfaces use the generated client, `NativeAuthSession`, and `TilecastOperations`. When a native surface needs data that no contract supplies, the Server contract changes first.
 

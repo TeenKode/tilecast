@@ -1,3 +1,4 @@
+import { format } from "prettier";
 // The Server serves Studio's navigation catalog to native clients that have
 // not loaded Studio (GET /api/v1/navigation). It reads a manifest built from
 // the same route metadata, plugin contributions, and translations that this
@@ -52,14 +53,18 @@ function labels(read: (language: string) => Messages | undefined, key: string) {
     const value = lookup(read(language), key);
     // A missing translation falls back to English on the Server, as it
     // does in Studio, so the manifest leaves it out.
-    if (value && (language === "en" || value !== english)) out[language] = value;
+    if (value && (language === "en" || value !== english))
+      out[language] = value;
   }
   return out;
 }
 
 const coreMessages = (language: string) =>
   readJSON(
-    resolve(repository, `apps/dashboard/src/locales/${language}/navigation.json`),
+    resolve(
+      repository,
+      `apps/dashboard/src/locales/${language}/navigation.json`,
+    ),
   );
 
 function buildManifest() {
@@ -111,8 +116,10 @@ function buildManifest() {
 }
 
 describe("Server navigation manifest", () => {
-  it("matches Studio's route metadata and translations", () => {
-    const manifest = `${JSON.stringify(buildManifest(), null, 2)}\n`;
+  it("matches Studio's route metadata and translations", async () => {
+    const manifest = await format(JSON.stringify(buildManifest(), null, 2), {
+      parser: "json",
+    });
     if (process.env.UPDATE_NAVIGATION_MANIFEST === "1") {
       writeFileSync(manifestPath, manifest);
     }

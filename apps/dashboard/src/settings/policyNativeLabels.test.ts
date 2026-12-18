@@ -1,3 +1,4 @@
+import { format } from "prettier";
 // The Server builds the native Player settings of the iOS app from its
 // settings registry. Their grouping and translations come from this
 // Studio's Player settings editor, through the manifest
@@ -136,8 +137,10 @@ describe("Native Player settings manifest", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("matches Studio's Player settings groups and translations", () => {
-    const manifest = `${JSON.stringify(buildManifest(), null, 2)}\n`;
+  it("matches Studio's Player settings groups and translations", async () => {
+    const manifest = await format(JSON.stringify(buildManifest(), null, 2), {
+      parser: "json",
+    });
     if (process.env.UPDATE_PLAYER_SETTINGS_LABELS === "1") {
       writeFileSync(manifestPath, manifest);
     }

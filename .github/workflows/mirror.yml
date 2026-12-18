@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - main
-    tags:
-      - '**'
+  # Mirror official releases promptly. Bare tag changes are also picked up
+  # by the hourly sync, without starting any tag-push release pipeline.
+  release:
+    types: [published]
   schedule:
-    - cron: '17 * * * *'
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:

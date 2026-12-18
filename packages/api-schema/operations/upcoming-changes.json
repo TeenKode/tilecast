@@ -17,13 +17,7 @@
         {
           "dailyEnd": "17:00",
           "dailyStart": "13:00",
-          "daysOfWeek": [
-            1,
-            2,
-            3,
-            4,
-            5
-          ],
+          "daysOfWeek": [1, 2, 3, 4, 5],
           "enabled": true,
           "endDate": null,
           "id": "s1",
@@ -57,13 +51,7 @@
         {
           "dailyEnd": "17:00",
           "dailyStart": "13:00",
-          "daysOfWeek": [
-            1,
-            2,
-            3,
-            4,
-            5
-          ],
+          "daysOfWeek": [1, 2, 3, 4, 5],
           "enabled": true,
           "endDate": null,
           "id": "s1",
@@ -97,15 +85,7 @@
         {
           "dailyEnd": "06:00",
           "dailyStart": "22:00",
-          "daysOfWeek": [
-            0,
-            1,
-            2,
-            3,
-            4,
-            5,
-            6
-          ],
+          "daysOfWeek": [0, 1, 2, 3, 4, 5, 6],
           "enabled": true,
           "endDate": null,
           "id": "s1",
@@ -134,10 +114,7 @@
         {
           "dailyEnd": null,
           "dailyStart": "09:30",
-          "daysOfWeek": [
-            0,
-            6
-          ],
+          "daysOfWeek": [0, 6],
           "enabled": true,
           "endDate": null,
           "id": "s1",
@@ -166,15 +143,7 @@
         {
           "dailyEnd": "10:00",
           "dailyStart": "08:00",
-          "daysOfWeek": [
-            0,
-            1,
-            2,
-            3,
-            4,
-            5,
-            6
-          ],
+          "daysOfWeek": [0, 1, 2, 3, 4, 5, 6],
           "enabled": true,
           "endDate": "2026-12-19",
           "id": "s1",
@@ -188,15 +157,7 @@
         {
           "dailyEnd": "10:00",
           "dailyStart": "08:00",
-          "daysOfWeek": [
-            0,
-            1,
-            2,
-            3,
-            4,
-            5,
-            6
-          ],
+          "daysOfWeek": [0, 1, 2, 3, 4, 5, 6],
           "enabled": true,
           "endDate": "2026-12-15",
           "id": "s2",
@@ -286,15 +247,7 @@
         {
           "dailyEnd": null,
           "dailyStart": "18:00",
-          "daysOfWeek": [
-            0,
-            1,
-            2,
-            3,
-            4,
-            5,
-            6
-          ],
+          "daysOfWeek": [0, 1, 2, 3, 4, 5, 6],
           "enabled": true,
           "endDate": null,
           "id": "s2",
@@ -323,15 +276,7 @@
         {
           "dailyEnd": null,
           "dailyStart": "23:00",
-          "daysOfWeek": [
-            0,
-            1,
-            2,
-            3,
-            4,
-            5,
-            6
-          ],
+          "daysOfWeek": [0, 1, 2, 3, 4, 5, 6],
           "enabled": true,
           "endDate": null,
           "id": "s1",
@@ -360,9 +305,7 @@
         {
           "dailyEnd": "04:00",
           "dailyStart": "02:30",
-          "daysOfWeek": [
-            0
-          ],
+          "daysOfWeek": [0],
           "enabled": true,
           "endDate": null,
           "id": "s1",

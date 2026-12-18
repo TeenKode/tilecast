@@ -5,8 +5,8 @@ set -eu
 #
 # Served by the Tilecast server, which substitutes its own address below, so a
 # signage box only ever talks to the server an operator already trusts. Nothing
-# here contacts GitHub: the AppImage, its checksum, and the optional AirPlay
-# provisioning script all come from the server.
+# here contacts GitHub. Recovery checks the installed bytes against exact cached
+# metadata; it never downloads or replaces the retired AppImage.
 #
 #   curl -fsSL https://tilecast.example.org/install.sh | sudo bash
 #
@@ -19,6 +19,7 @@ readonly INSTALL_NETWORK="__TILECAST_INSTALL_NETWORK__"
 WITH_AIRPLAY=1
 WITH_PRESENTATION_NETWORK=1
 KIOSK_USER=""
+CHECK_ONLY=0
 
 usage() {
   cat <<'USAGE'
@@ -26,6 +27,7 @@ Usage: install-tilecast-player.sh [options] (existing Legacy installation only)
 
   --user NAME        Kiosk account to install for. Defaults to the account that
                      invoked sudo, or "tilecast" when run as root directly.
+  --check-only       Verify the installed identity without changing any files or services.
   --without-airplay  Skip AirPlay dependency provisioning.
   --without-presentation-network
                      Skip the Presentation Network helper, which lets a supported
@@ -45,6 +47,10 @@ while [ "$#" -gt 0 ]; do
     --create-user)
       echo "Legacy Linux is retired; this script cannot create a new kiosk account. Use https://tilecast.org/edge/install/." >&2
       exit 2
+      ;;
+    --check-only)
+      CHECK_ONLY=1
+      shift
       ;;
     --without-airplay)
       WITH_AIRPLAY=0
@@ -66,7 +72,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ "$(id -u)" -ne 0 ]; then
+if [ "${CHECK_ONLY}" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
   echo "Run Legacy recovery as root: curl -fsSL ${SERVER_URL}/install.sh | sudo bash" >&2
   exit 1
 fi
@@ -109,18 +115,19 @@ if [ ! -f "${KIOSK_HOME}/tilecast/tilecast-player.AppImage" ] && [ ! -f "${KIOSK
 fi
 echo "Legacy Linux is retired and receives no new releases. Recovery only; plan migration to Tilecast Edge." >&2
 
-echo "Recovering Legacy Linux Player for ${KIOSK_USER} from ${SERVER_URL}"
-
-# ---------------------------------------------------------------- AppImage
-
-release_json="$(curl -fsS "${SERVER_URL}/api/v1/install/linux" 2>/dev/null || true)"
+# A service unit alone cannot identify a missing binary or its signer. Never
+# substitute a newer package from another cache/release source. Historical
+# recovery of lost bytes is a separate, operator-verified operation.
+appimage="${KIOSK_HOME}/tilecast/tilecast-player.AppImage"
+if [ -L "${KIOSK_HOME}/tilecast" ] || [ -L "${appimage}" ] || [ ! -f "${appimage}" ] || [ ! -s "${appimage}" ]; then
+  echo "Cannot identify the installed legacy player. Restore the exact package from its original signed distribution; no files were changed." >&2
+  exit 1
+fi
+installed_sha="$(sha256sum <"${appimage}" | cut -d' ' -f1)"
+installed_size="$(wc -c <"${appimage}" | tr -d '[:space:]')"
+release_json="$(curl -fsS "${SERVER_URL}/api/v1/install/linux?sha256=${installed_sha}" 2>/dev/null || true)"
 if [ -z "${release_json}" ]; then
-  cat >&2 <<EOF
-${SERVER_URL} has no cached Linux player release to install.
-
-In Studio, open Settings -> Player updates and select Linux Legacy (retired).
-Cache a historical verified release for recovery, then re-run this script.
-EOF
+  echo "No exact verified stable cache match for the installed legacy player. Use its original signed distribution; no files were changed." >&2
   exit 1
 fi
 
@@ -130,38 +137,15 @@ json_field() {
 
 VERSION_NAME="$(json_field versionName)"
 EXPECTED_SHA="$(json_field sha256)"
-if [ -z "${EXPECTED_SHA}" ]; then
-  echo "The server did not report a checksum for the Linux release." >&2
+EXPECTED_SIZE="$(json_field sizeBytes)"
+if [ "${EXPECTED_SHA}" != "${installed_sha}" ] || [ "${EXPECTED_SIZE}" != "${installed_size}" ]; then
+  echo "The verified cache identity does not match the installed legacy player; no files were changed." >&2
   exit 1
 fi
-
-install_dir="${KIOSK_HOME}/tilecast"
-appimage="${install_dir}/tilecast-player.AppImage"
-install -d -o "${KIOSK_USER}" -g "${KIOSK_USER}" -m 0755 "${install_dir}"
-
-download="$(mktemp "${install_dir}/.tilecast-player.XXXXXX")"
-cleanup() {
-  rm -f -- "${download}"
-}
-trap cleanup EXIT
-
-echo "Downloading player ${VERSION_NAME:-release}..."
-curl -fSL --progress-bar -o "${download}" "${SERVER_URL}/api/v1/install/linux/artifact"
-
-actual_sha="$(sha256sum "${download}" | cut -d' ' -f1)"
-if [ "${actual_sha}" != "${EXPECTED_SHA}" ]; then
-  echo "Checksum mismatch: expected ${EXPECTED_SHA}, got ${actual_sha}." >&2
-  exit 1
+echo "Verified existing ${appimage} (${VERSION_NAME:-unknown version}); the binary is not replaced."
+if [ "${CHECK_ONLY}" -eq 1 ]; then
+  exit 0
 fi
-
-# Replace in place. The service's ExecStart path never changes, so an upgrade
-# is a move rather than a reinstall, and the AppImage identity that signed
-# Studio updates depend on is preserved.
-chown "${KIOSK_USER}:${KIOSK_USER}" "${download}"
-chmod 0755 "${download}"
-mv -f "${download}" "${appimage}"
-trap - EXIT
-echo "Installed ${appimage} (${VERSION_NAME:-unknown version})."
 
 # ----------------------------------------------------------------- service
 
