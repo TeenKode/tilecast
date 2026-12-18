@@ -44,6 +44,12 @@ export function AppSidebar({
   useEffect(() => {
     setOpenMobile(false);
   }, [key, setOpenMobile]);
+  const markOnly = !isMobile && !open && collapseMode === "icon";
+  // Include the fork's visible TEST label in the link's accessible name.
+  // The collapsed, icon-only link has no such badge.
+  const brandName = markOnly
+    ? t("brand.home")
+    : `${t("brand.home")} (${t("common:testEnvironment")})`;
   const activeId = resolveActiveDestination(
     pathname,
     navigation.destinations,
@@ -61,9 +67,9 @@ export function AppSidebar({
             <SidebarMenuButton
               size="lg"
               className="px-2 group-data-[collapsible=icon]:h-12! group-data-[collapsible=icon]:justify-center"
-              render={<Link to="/" aria-label={t("brand.home")} />}
+              render={<Link to="/" aria-label={brandName} />}
             >
-              {!isMobile && !open && collapseMode === "icon" ? (
+              {markOnly ? (
                 <TilecastMark className="size-6! shrink-0" />
               ) : (
                 <Brand />

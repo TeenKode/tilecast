@@ -61,9 +61,10 @@ describe("SidebarNavigation", () => {
     stubFormsFetch([summary(["submit"])]);
     renderNav();
 
-    expect(
-      screen.getByRole("link", { name: "Tilecast Overview" }),
-    ).toBeTruthy();
+    const brand = screen.getByRole("link", {
+      name: "Tilecast Overview (TEST)",
+    });
+    expect(brand.textContent).toContain("TEST");
     const routes = {
       Overview: "/",
       Fleet: "/screens",
