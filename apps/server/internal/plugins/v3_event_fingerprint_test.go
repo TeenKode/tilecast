@@ -88,15 +88,34 @@ func TestEventFingerprintTracksValidation(t *testing.T) {
 	}
 }
 
-// Every property of configschema.Field is classified. A new property fails
-// this test until it is placed in eventFieldShape or named presentation.
+func TestEventSchemaRefusesClockPrecisionAndWidgetURLSchemes(t *testing.T) {
+	for _, input := range []struct {
+		profile configschema.Profile
+		field   configschema.Field
+	}{
+		{configschema.ProfilePlugin, configschema.Field{Key: "clock", Label: "Clock", Control: "time", TimePrecision: "second"}},
+		{configschema.ProfileWidget, configschema.Field{Key: "stream", Label: "Stream", Control: "url", Schemes: []string{"rtsp", "rtmp"}}},
+	} {
+		fields := []configschema.Field{input.field}
+		if err := configschema.ValidateFields(fields, input.profile); err != nil {
+			t.Fatalf("%s control: %v", input.field.Key, err)
+		}
+		if err := configschema.ValidateFields(fields, configschema.ProfileEvent); err == nil {
+			t.Errorf("event admitted %s-only field options", input.profile)
+		}
+	}
+}
+
+// Every property is part of the accepted event data shape or explicitly
+// excluded because it is presentational or forbidden in an event schema.
 func TestEventFingerprintClassifiesEveryFieldProperty(t *testing.T) {
-	presentation := map[string]bool{
+	nonPayload := map[string]bool{
 		"Label": true, "LabelKey": true, "Description": true, "DescriptionKey": true, "UI": true,
 		// The event profile refuses these controls and markers; on the
 		// scalar controls it accepts, normalization does not read them.
 		"AcceptedDataSourceKinds": true, "RequiredFields": true, "DataSourceFieldTypes": true,
 		"DataSourceKey": true, "MediaTypes": true, "Personal": true, "Connections": true,
+		"TimePrecision": true, "Schemes": true,
 	}
 	shape := map[string]bool{}
 	shapeType := reflect.TypeOf(eventFieldShape{})
@@ -106,8 +125,8 @@ func TestEventFingerprintClassifiesEveryFieldProperty(t *testing.T) {
 	fieldType := reflect.TypeOf(configschema.Field{})
 	for i := 0; i < fieldType.NumField(); i++ {
 		name := fieldType.Field(i).Name
-		if presentation[name] == shape[name] {
-			t.Errorf("configschema.Field.%s must be either in eventFieldShape or listed as presentation", name)
+		if nonPayload[name] == shape[name] {
+			t.Errorf("configschema.Field.%s must be either in eventFieldShape or explicitly excluded from the event payload", name)
 		}
 	}
 	optionType := reflect.TypeOf(configschema.SelectOption{})
