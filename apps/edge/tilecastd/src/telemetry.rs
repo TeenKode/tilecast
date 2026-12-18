@@ -51,6 +51,17 @@ fn device_uptime_seconds() -> Option<i64> {
     first.split('.').next()?.parse().ok()
 }
 
+fn linux_gauges(host: edge_platform::linux_telemetry::LinuxTelemetry) -> player_core::TelemetryGauges {
+    player_core::TelemetryGauges {
+        network_link_type: host.link.map(str::to_owned),
+        wifi_signal_dbm: host.wifi_dbm,
+        wifi_link_speed_mbps: host.wifi_mbps,
+        power_source: host.power.map(str::to_owned),
+        battery_percent: host.battery_percent,
+        ..Default::default()
+    }
+}
+
 async fn gauges(context: &DaemonContext, now: edge_protocol::Timestamp) -> player_core::TelemetryGauges {
     let (status, display, health, expected_motion) = {
         let engine = context.presentation.lock().await;
@@ -58,6 +69,7 @@ async fn gauges(context: &DaemonContext, now: edge_protocol::Timestamp) -> playe
         let expected_motion = engine.expected_motion();
         (engine.status(), engine.ready_info().and_then(|ready| ready.display.clone()), health, expected_motion)
     };
+    let startup_failure = crate::renderer_startup::failure(&status).await;
     let stall = health.stall();
     let (usage, offset) = match context.db() {
         Some(db) => (
@@ -66,14 +78,17 @@ async fn gauges(context: &DaemonContext, now: edge_protocol::Timestamp) -> playe
         ),
         None => (None, None),
     };
+    let host = tokio::task::spawn_blocking(edge_platform::linux_telemetry::read).await.unwrap_or_default();
     player_core::TelemetryGauges {
+        player_family: Some(edge_release::envelope::PLAYER_FAMILY.to_owned()),
+        player_version: Some(crate::daemon::VERSION.to_owned()),
         current_item_id: status.current_item_id.as_ref().map(|id| id.as_str().chars().take(128).collect()),
         item_started_at: status.current_item_started_at,
         last_meaningful_progress_at: status.last_progress_at,
         playback_stall_duration_ms: stall.map(|stall| stall.duration_ms(now.unix_millis())),
         stall_reason: stall.map(|stall| stall.reason.as_str().to_owned()),
         expected_motion,
-        renderer_state: Some(status.state.as_str().to_owned()),
+        renderer_state: Some(startup_failure.map(str::to_owned).unwrap_or_else(|| status.state.as_str().to_owned())),
         cache_used_bytes: usage.as_ref().map(|u| u.used_bytes),
         cache_limit_bytes: usage.as_ref().map(|_| context.config.cas.limit_bytes),
         free_storage_bytes: context.space.available_bytes(&context.paths.state_dir).ok(),
@@ -83,6 +98,7 @@ async fn gauges(context: &DaemonContext, now: edge_protocol::Timestamp) -> playe
         display_connected: display.as_ref().map(|d| d.connected),
         display_resolution: display.as_ref().filter(|d| d.width > 0).map(|d| format!("{}x{}", d.width, d.height)),
         display_refresh_hz: display.as_ref().and_then(|d| d.refresh_millihertz).map(|mhz| f64::from(mhz) / 1000.0),
+        ..linux_gauges(host)
     }
 }
 
@@ -109,4 +125,30 @@ impl player_core::TelemetryHost for Measurements<'_> {
 pub async fn run(context: Arc<DaemonContext>) {
     let Some(core) = context.core.as_ref() else { return };
     core.run_telemetry(&Measurements(&context), &context.shutdown).await;
+}
+
+#[cfg(test)]
+mod linux_wire_tests {
+    use super::linux_gauges;
+    use edge_platform::linux_telemetry::LinuxTelemetry;
+    use serde_json::{json, to_value};
+
+    #[test]
+    fn fixture_only_emits_bounded_class_and_numeric_gauges() {
+        let fixture = LinuxTelemetry {
+            link: Some("wifi"),
+            wifi_dbm: Some(-66),
+            wifi_mbps: Some(144),
+            power: Some("battery"),
+            battery_percent: Some(41),
+        };
+        assert_eq!(
+            to_value(linux_gauges(fixture)).unwrap(),
+            json!({
+                "networkLinkType":"wifi","wifiSignalDbm":-66,"wifiLinkSpeedMbps":144,
+                "powerSource":"battery","batteryPercent":41
+            })
+        );
+        assert_eq!(to_value(linux_gauges(LinuxTelemetry::default())).unwrap(), json!({}));
+    }
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -80,9 +81,24 @@ func (r rbacResponse) code() string {
 
 func withRBACEnvironment(t *testing.T, run func(*rbacEnvironment)) {
 	t.Helper()
+	withRBACEnvironmentPool(t, "", run)
+}
+
+// withRBACEnvironmentPool is withRBACEnvironment with extra connection
+// parameters, such as pool_max_conns=1, on the server's pool.
+func withRBACEnvironmentPool(t *testing.T, poolParameters string, run func(*rbacEnvironment)) {
+	t.Helper()
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	serverURL := databaseURL
+	if poolParameters != "" {
+		separator := "?"
+		if strings.Contains(serverURL, "?") {
+			separator = "&"
+		}
+		serverURL += separator + poolParameters
 	}
 	ctx := context.Background()
 	lockPool, err := pgxpool.New(ctx, databaseURL)
@@ -102,7 +118,7 @@ func withRBACEnvironment(t *testing.T, run func(*rbacEnvironment)) {
 	if err = database.Migrate(ctx, databaseURL); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	pool, err := database.Open(ctx, databaseURL)
+	pool, err := database.Open(ctx, serverURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +134,11 @@ func withRBACEnvironment(t *testing.T, run func(*rbacEnvironment)) {
 		t.Fatal(err)
 	}
 	authService := auth.NewService(pool, time.Hour)
-	mediaService := media.NewService(pool, storage, media.Config{MaxUploadBytes: 50 << 20})
+	mediaService := media.NewService(pool, storage, media.Config{
+		MaxUploadBytes: 50 << 20,
+		Website:        media.WebsitePolicy{DefaultTimeoutSeconds: 20, MaxTimeoutSeconds: 120, MinRefreshSeconds: 30, MaxAllowedHosts: 25, MaxWebsites: 500},
+		SourceFetch:    media.SourceFetchPolicy{AllowPrivateNetworks: true, Timeout: 5 * time.Second, MaximumBytes: 1 << 20, MaximumRedirects: 3, MinimumRefresh: 5 * time.Minute, MaximumRefresh: 24 * time.Hour},
+	})
 	deviceService := devices.NewService(pool, devices.NewPresenceHub(), "")
 	playlistService := playlists.NewService(pool, deviceService)
 	mediaService.SetAssetInvalidator(playlistService)
@@ -134,6 +154,7 @@ func withRBACEnvironment(t *testing.T, run func(*rbacEnvironment)) {
 		pairingLimiter:    newRateLimiter(1000, time.Minute),
 		codeLimiter:       newRateLimiter(1000, time.Minute),
 		operationsLimiter: newRateLimiter(1000, time.Minute),
+		webhookLimiter:    newRateLimiter(webhookAddressLimit, webhookAddressWindow),
 		installLimiter:    newRateLimiter(1000, time.Minute),
 	}
 	s.scheduling = scheduling.NewService(pool, deviceService, scheduling.Limits{MaxSchedules: 100, MaxTargetsPerSchedule: 100, MaxGroupsPerScreen: 10, PrefetchDays: 7, ActivationGraceSeconds: 60, ClockSkewWarningSeconds: 300})
@@ -144,6 +165,8 @@ func withRBACEnvironment(t *testing.T, run func(*rbacEnvironment)) {
 	s.contentHealthService = contenthealth.NewService(pool, s.settings)
 	s.approvals = approvals.NewService(pool, s.settings)
 	s.approvals.SetProvider(approvals.TypePlaylist, playlistService)
+	s.presentations.SetPresentationReadiness(playlistService)
+	s.presentations.SetWidgetReviewGate(s.approvals)
 	mediaService.SetUploadAuthorizer(s.authorizeUploadDestination)
 	router := httptest.NewServer(s.routes())
 	defer router.Close()
@@ -599,6 +622,81 @@ func TestContentAccessRevocationAndUploadRevalidation(t *testing.T) {
 	})
 }
 
+func TestScopedWidgetCreation(t *testing.T) {
+	withRBACEnvironment(t, func(env *rbacEnvironment) {
+		owner := env.owner
+		room := env.id(env.must("create room", owner.post("/api/v1/content-folders", map[string]any{"name": "Room 313"}), http.StatusCreated))
+		child := env.id(env.must("create subfolder", owner.post("/api/v1/content-folders", map[string]any{"name": "Announcements", "parentId": room}), http.StatusCreated))
+		other := env.id(env.must("create other room", owner.post("/api/v1/content-folders", map[string]any{"name": "Room 200"}), http.StatusCreated))
+		account := env.must("create teacher", owner.post("/api/v1/users", map[string]any{
+			"name": "Teacher", "username": "teacher", "password": env.password, "role": "editor",
+			"contentAccess": map[string]any{"libraryMode": "restricted", "tagMode": "all", "folderIds": []string{room}},
+		}), http.StatusCreated)
+		teacher := env.login("teacher")
+		body := map[string]any{
+			"name": "Class clock", "provider": "clock",
+			"configuration": map[string]any{"timezone": "UTC", "format": "24", "showSeconds": false, "foregroundColor": "#ffffff", "backgroundColor": "#111111"},
+		}
+		if response := teacher.post("/api/v1/widgets", body); response.status != http.StatusUnprocessableEntity || response.code() != "widget_folder_required" {
+			t.Fatalf("root creation = %d %s", response.status, response.raw)
+		}
+		body["folderId"] = other
+		env.must("out of scope", teacher.post("/api/v1/widgets", body), http.StatusNotFound)
+		body["folderId"] = uuid.NewString()
+		env.must("missing folder", teacher.post("/api/v1/widgets", body), http.StatusNotFound)
+		body["folderId"] = child
+		created := env.must("create widget in descendant folder", teacher.post("/api/v1/widgets", body), http.StatusCreated).data()
+		if created["folderId"] != child {
+			t.Fatalf("created Widget folder = %v, want %s", created["folderId"], child)
+		}
+		id := created["id"].(string)
+		env.must("read saved widget", teacher.get("/api/v1/assets/"+id), http.StatusOK)
+		if names := assetNames(teacher.get("/api/v1/assets?type=widget")); strings.Join(names, ",") != "Class clock" {
+			t.Fatalf("teacher Widgets = %v", names)
+		}
+		env.must("reject moving via widget update", teacher.patch("/api/v1/widgets/"+id, body), http.StatusBadRequest)
+		delete(body, "folderId")
+		body["name"] = "Updated clock"
+		updated := env.must("save existing widget", teacher.patch("/api/v1/widgets/"+id, body), http.StatusOK).data()
+		if updated["folderId"] != child {
+			t.Fatalf("updated Widget folder = %v, want %s", updated["folderId"], child)
+		}
+		env.must("create owner root widget", owner.post("/api/v1/widgets", body), http.StatusCreated)
+		for _, provider := range []struct {
+			id            string
+			configuration json.RawMessage
+		}{
+			{"website", json.RawMessage(`{"url":"https://example.org/menu","javascriptEnabled":true,"domStorageEnabled":true}`)},
+			{"custom-rss", json.RawMessage(`{"feedUrl":"` + env.router.URL + `/feed","heading":"News","maxStories":8,"displayStyle":"headlines","showDescription":true,"showPublicationTime":true,"showSource":false,"skipWhenEmpty":false,"refreshIntervalSeconds":900,"emptyState":"No headlines"}`)},
+		} {
+			saved := env.must("create "+provider.id, teacher.post("/api/v1/widgets", map[string]any{
+				"name": provider.id, "provider": provider.id, "folderId": child, "configuration": provider.configuration,
+			}), http.StatusCreated).data()
+			if saved["folderId"] != child {
+				t.Fatalf("%s folder = %v, want %s", provider.id, saved["folderId"], child)
+			}
+		}
+		env.must("revoke access", owner.put("/api/v1/users/"+env.id(account)+"/content-access", map[string]any{"libraryMode": "restricted", "tagMode": "all", "folderIds": []string{}}), http.StatusOK)
+		body["folderId"] = child
+		env.must("create after revocation", teacher.post("/api/v1/widgets", body), http.StatusNotFound)
+		env.must("read after revocation", teacher.get("/api/v1/assets/"+id), http.StatusNotFound)
+		// The service must refuse a destination even if a caller passed the
+		// HTTP preflight before a grant was revoked.
+		folderID := uuid.MustParse(child)
+		_, err := env.media.CreateWidgetForUser(context.Background(), uuid.MustParse(env.id(account)), false, media.WidgetInput{
+			Name: "Late clock", Provider: "clock", FolderID: &folderID,
+			Configuration: json.RawMessage(`{"timezone":"UTC","format":"24","showSeconds":false,"foregroundColor":"#ffffff","backgroundColor":"#111111"}`),
+		})
+		if !errors.Is(err, media.ErrOutOfScope) {
+			t.Fatalf("register after revocation: %v", err)
+		}
+		var count int
+		if err := env.pool.QueryRow(context.Background(), `SELECT count(*) FROM assets WHERE created_by=(SELECT id FROM users WHERE username='teacher')`).Scan(&count); err != nil || count != 3 {
+			t.Fatalf("teacher created %d assets, want three: %v", count, err)
+		}
+	})
+}
+
 // TestBuiltinRolesKeepTheirAuthority hits a representative route of each
 // area as every built-in role and checks the result matches what each role
 // could do before capabilities existed.
@@ -704,20 +802,54 @@ func TestPrivilegeEscalationIsRefused(t *testing.T) {
 		env.must("admin creates owner", admin.post("/api/v1/users", map[string]any{"name": "O2", "username": "owner2", "password": env.password, "role": "owner"}), http.StatusForbidden)
 		env.must("admin creates editor", admin.post("/api/v1/users", map[string]any{"name": "E2", "username": "editor2", "password": env.password, "role": "editor"}), http.StatusCreated)
 
+		// Reading another account's screen access follows the same hierarchy as
+		// editing it, and an unknown account is not found.
+		env.must("manager reads admin screens", manager.get("/api/v1/users/"+adminID+"/screen-scopes"), http.StatusForbidden)
+		env.must("admin reads owner screens", admin.get("/api/v1/users/"+env.ownerID.String()+"/screen-scopes"), http.StatusForbidden)
+		env.must("admin reads own screens", admin.get("/api/v1/users/"+adminID+"/screen-scopes"), http.StatusOK)
+		env.must("owner reads admin screens", owner.get("/api/v1/users/"+adminID+"/screen-scopes"), http.StatusOK)
+		env.must("owner reads a missing account", owner.get("/api/v1/users/"+uuid.NewString()+"/screen-scopes"), http.StatusNotFound)
+
 		// Nobody widens themselves.
 		env.must("admin own role", admin.patch("/api/v1/users/"+adminID, map[string]any{"name": "Admin", "username": "admin", "role": "owner"}), http.StatusForbidden)
 		env.must("admin own content", admin.put("/api/v1/users/"+adminID+"/content-access", map[string]any{"libraryMode": "all", "tagMode": "all"}), http.StatusForbidden)
 		env.must("admin own screens", admin.put("/api/v1/users/"+adminID+"/screen-scopes", map[string]any{"scopes": []any{}}), http.StatusForbidden)
 		env.must("manager own content", manager.put("/api/v1/users/"+managerID+"/content-access", map[string]any{"libraryMode": "all", "tagMode": "all"}), http.StatusForbidden)
+		// The Owner rule has no exception, even with another Owner present, and
+		// an Owner's factors come off only through the password-checked path.
+		owner3ID := env.id(env.must("second owner", owner.post("/api/v1/users", map[string]any{"name": "Owner Three", "username": "owner3", "password": env.password, "role": "owner"}), http.StatusCreated))
+		if response := owner.patch("/api/v1/users/"+env.ownerID.String(), map[string]any{"name": "Principal Ortiz", "username": "owner", "role": "editor"}); response.status != http.StatusForbidden || response.code() != "cannot_change_own_role" {
+			t.Fatalf("owner demotes self = %d %s", response.status, response.raw)
+		}
+		if response := owner.post("/api/v1/users/"+env.ownerID.String()+"/security/reset", nil); response.status != http.StatusForbidden || response.code() != "cannot_reset_own_security" {
+			t.Fatalf("owner resets own security = %d %s", response.status, response.raw)
+		}
 
 		// A restricted administrator can grant only inside its own access.
 		env.must("restrict admin", owner.put("/api/v1/users/"+adminID+"/content-access", map[string]any{"libraryMode": "restricted", "tagMode": "all", "folderIds": []string{room}}), http.StatusOK)
 		deskID := env.id(env.must("desk user", owner.post("/api/v1/users", map[string]any{"name": "Desk 2", "username": "desk2", "password": env.password, "role": mediaRole}), http.StatusCreated))
+		// Nor can it take over an account that reaches more of the library.
+		outOfReach := func(label string, response rbacResponse) {
+			t.Helper()
+			if response.status != http.StatusForbidden || response.code() != "content_access_delegation" {
+				t.Fatalf("%s = %d %s", label, response.status, response.raw)
+			}
+		}
+		deskPassword := map[string]any{"name": "Desk 2", "username": "desk2", "role": mediaRole, "password": "a-new-password-for-desk"}
+		outOfReach("restricted admin sets whole-library password", admin.patch("/api/v1/users/"+deskID, deskPassword))
+		outOfReach("restricted admin resets whole-library sign-in", admin.post("/api/v1/users/"+deskID+"/security/reset", nil))
 		if response := admin.put("/api/v1/users/"+deskID+"/content-access", map[string]any{"libraryMode": "all", "tagMode": "all"}); response.status != http.StatusForbidden || response.code() != "content_access_delegation" {
 			t.Fatalf("restricted admin grants all = %d %s", response.status, response.raw)
 		}
 		env.must("restricted admin grants other room", admin.put("/api/v1/users/"+deskID+"/content-access", map[string]any{"libraryMode": "restricted", "tagMode": "all", "folderIds": []string{other}}), http.StatusForbidden)
+		env.must("owner grants other room", owner.put("/api/v1/users/"+deskID+"/content-access", map[string]any{"libraryMode": "restricted", "tagMode": "all", "folderIds": []string{other}}), http.StatusOK)
+		outOfReach("restricted admin resets other-room sign-in", admin.post("/api/v1/users/"+deskID+"/security/reset", nil))
 		env.must("restricted admin grants own room", admin.put("/api/v1/users/"+deskID+"/content-access", map[string]any{"libraryMode": "restricted", "tagMode": "all", "folderIds": []string{room}}), http.StatusOK)
+		env.must("restricted admin resets own-room sign-in", admin.post("/api/v1/users/"+deskID+"/security/reset", nil), http.StatusNoContent)
+		env.must("restricted admin sets own-room password", admin.patch("/api/v1/users/"+deskID, deskPassword), http.StatusOK)
+		env.must("restrict admin tags", owner.put("/api/v1/users/"+adminID+"/content-access", map[string]any{"libraryMode": "restricted", "tagMode": "restricted", "folderIds": []string{room}}), http.StatusOK)
+		outOfReach("tag-restricted admin resets every-tag sign-in", admin.post("/api/v1/users/"+deskID+"/security/reset", nil))
+		env.must("restore admin tags", owner.put("/api/v1/users/"+adminID+"/content-access", map[string]any{"libraryMode": "restricted", "tagMode": "all", "folderIds": []string{room}}), http.StatusOK)
 
 		// A restricted account creates others restricted by default.
 		created := env.must("restricted admin creates", admin.post("/api/v1/users", map[string]any{"name": "Default", "username": "default", "password": env.password, "role": "viewer"}), http.StatusCreated)
@@ -726,9 +858,11 @@ func TestPrivilegeEscalationIsRefused(t *testing.T) {
 			t.Fatalf("restricted creator default = %v", policy)
 		}
 
-		// The Owner is never restricted and the last Owner stays.
+		// The Owner is never restricted, and the last Owner cannot step down:
+		// only another Owner may change an Owner's role.
 		env.must("restrict owner", owner.put("/api/v1/users/"+env.ownerID.String()+"/content-access", map[string]any{"libraryMode": "restricted", "tagMode": "restricted"}), http.StatusForbidden)
-		if response := owner.patch("/api/v1/users/"+env.ownerID.String(), map[string]any{"name": "Principal Ortiz", "username": "owner", "role": "administrator"}); response.status != http.StatusConflict || response.code() != "last_owner_required" {
+		env.must("demote second owner", owner.patch("/api/v1/users/"+owner3ID, map[string]any{"name": "Owner Three", "username": "owner3", "role": "administrator"}), http.StatusOK)
+		if response := owner.patch("/api/v1/users/"+env.ownerID.String(), map[string]any{"name": "Principal Ortiz", "username": "owner", "role": "administrator"}); response.status != http.StatusForbidden || response.code() != "cannot_change_own_role" {
 			t.Fatalf("last owner demotion = %d %s", response.status, response.raw)
 		}
 		// A role in use cannot be deleted.
@@ -873,5 +1007,54 @@ func TestRestrictedAuthorCannotReferenceOtherFolders(t *testing.T) {
 		if response := author.post("/api/v1/playlists/"+playlist+"/items", map[string]any{"assetId": ownAsset}); response.status == http.StatusNotFound || response.status == http.StatusForbidden {
 			t.Fatalf("add own folder = %d %s", response.status, response.raw)
 		}
+	})
+}
+
+// Full library scope does not grant permission to read Widget assets.
+func TestPlaylistAuthorWithoutWidgetReadCannotAddWidget(t *testing.T) {
+	withRBACEnvironment(t, func(env *rbacEnvironment) {
+		owner := env.owner
+		widget := env.id(env.must("clock", owner.post("/api/v1/widgets", map[string]any{
+			"name": "Clock", "provider": "clock",
+			"configuration": map[string]any{"timezone": "UTC", "format": "24", "showSeconds": false, "foregroundColor": "#ffffff", "backgroundColor": "#111111"},
+		}), http.StatusCreated))
+		role := env.must("author role", owner.post("/api/v1/roles", map[string]any{
+			"name": "Playlist only", "capabilities": []string{"playlist.read", "playlist.edit", "media.read"},
+		}), http.StatusCreated).data()["key"].(string)
+		env.must("create author", owner.post("/api/v1/users", map[string]any{
+			"name": "Playlist Author", "username": "playlist-author", "password": env.password, "role": role,
+			"contentAccess": map[string]any{"libraryMode": "all", "tagMode": "all"},
+		}), http.StatusCreated)
+		author := env.login("playlist-author")
+		playlist := env.id(env.must("playlist", author.post("/api/v1/playlists", map[string]any{"name": "Lobby loop"}), http.StatusCreated))
+		env.must("add widget without widget.read", author.post("/api/v1/playlists/"+playlist+"/items", map[string]any{"assetId": widget}), http.StatusNotFound)
+	})
+}
+
+// TestSideRoutersRequireEnrollment covers the routes served in front of the
+// main router: a session that still owes a second factor is refused there
+// exactly as in the dashboard group.
+func TestSideRoutersRequireEnrollment(t *testing.T) {
+	withRBACEnvironment(t, func(env *rbacEnvironment) {
+		result, err := env.auth.Login(context.Background(), auth.LoginInput{Username: "owner", Password: env.password}, auth.MFAPolicyAll)
+		if err != nil || result.Session == nil || !result.Session.EnrollmentPending {
+			t.Fatalf("enrollment-gated login: %+v %v", result, err)
+		}
+		gated := &rbacClient{env: env, token: result.Session.Token, csrf: result.Session.CSRFToken}
+		screen := "/api/v1/screens/" + uuid.NewString()
+		for label, response := range map[string]rbacResponse{
+			"preview":          gated.get(screen + "/preview"),
+			"preview image":    gated.get(screen + "/preview/image"),
+			"preview session":  gated.post(screen+"/preview-session", map[string]any{"forceCapture": true}),
+			"login background": gated.get("/api/v1/settings/login-background"),
+			"clear background": gated.delete("/api/v1/settings/login-background"),
+			"activity":         gated.get("/api/v1/activity/overview"),
+			"screen activity":  gated.get("/api/v1/activity/screens/" + uuid.NewString()),
+		} {
+			if response.status != http.StatusForbidden || response.code() != "mfa_enrollment_required" {
+				t.Errorf("%s with enrollment pending = %d %s", label, response.status, response.raw)
+			}
+		}
+		env.must("enrolled login background", env.owner.get("/api/v1/settings/login-background"), http.StatusOK)
 	})
 }

@@ -19,10 +19,14 @@ final class FixtureStudioServer: @unchecked Sendable {
     let port: UInt16
     /// The Tilecast API endpoints native media intake uses.
     let api = FixtureUploadAPI()
+    /// The operational reads of the native Overview. Nil unless a test asks
+    /// for them, so other tests see a Server without native features.
+    let operations: FixtureOperationsAPI?
     private let listener: NWListener
     private let queue = DispatchQueue(label: "FixtureStudioServer")
 
-    init() throws {
+    init(operations: FixtureOperationsAPI? = nil) throws {
+        self.operations = operations
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -33,7 +37,7 @@ final class FixtureStudioServer: @unchecked Sendable {
         let api = api
         listener.newConnectionHandler = { [queue] connection in
             connection.start(queue: queue)
-            Self.receive(on: connection, buffer: Data(), api: api)
+            Self.receive(on: connection, buffer: Data(), api: api, operations: operations)
         }
         listener.start(queue: queue)
         guard ready.wait(timeout: .now() + 10) == .success, let port = listener.port?.rawValue else {
@@ -49,7 +53,7 @@ final class FixtureStudioServer: @unchecked Sendable {
         listener.cancel()
     }
 
-    private static func receive(on connection: NWConnection, buffer: Data, api: FixtureUploadAPI) {
+    private static func receive(on connection: NWConnection, buffer: Data, api: FixtureUploadAPI, operations: FixtureOperationsAPI?) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { data, _, complete, error in
             var buffer = buffer
             if let data { buffer.append(data) }
@@ -63,24 +67,26 @@ final class FixtureStudioServer: @unchecked Sendable {
                     }.first ?? 0
                 let body = buffer[end.upperBound...]
                 if body.count >= length {
-                    respond(to: head, body: Data(body.prefix(length)), on: connection, api: api)
+                    respond(to: head, body: Data(body.prefix(length)), on: connection, api: api, operations: operations)
                     return
                 }
             }
             if complete || error != nil {
                 connection.cancel()
             } else {
-                receive(on: connection, buffer: buffer, api: api)
+                receive(on: connection, buffer: buffer, api: api, operations: operations)
             }
         }
     }
 
-    private static func respond(to head: String, body requestBody: Data, on connection: NWConnection, api: FixtureUploadAPI) {
+    private static func respond(to head: String, body requestBody: Data, on connection: NWConnection, api: FixtureUploadAPI,
+                                operations: FixtureOperationsAPI?) {
         let lines = head.split(separator: "\r\n", omittingEmptySubsequences: false)
         let requestLine = lines.first?.split(separator: " ") ?? []
         let method = requestLine.first.map(String.init) ?? "GET"
         let target = requestLine.dropFirst().first.map(String.init) ?? "/"
         let path = target.split(separator: "?").first.map(String.init) ?? "/"
+        let query = URLComponents(string: target)?.queryItems?.reduce(into: [String: String]()) { $0[$1.name] = $1.value } ?? [:]
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
             let parts = line.split(separator: ":", maxSplits: 1)
@@ -91,7 +97,13 @@ final class FixtureStudioServer: @unchecked Sendable {
         var extra: [String: String] = [:]
         var payload: Data
         var type = "text/html; charset=utf-8"
-        if api.handles(path) {
+        if let operations, operations.handles(path) {
+            let response = operations.respond(to: .init(method: method, path: path, headers: headers, body: requestBody, query: query))
+            status = response.status
+            extra = response.headers
+            type = response.headers["Content-Type"] ?? "application/json"
+            payload = response.body
+        } else if api.handles(path) {
             let response = api.respond(to: .init(method: method, path: path, headers: headers, body: requestBody))
             status = response.status
             extra = response.headers
@@ -151,6 +163,8 @@ final class FixtureStudioServer: @unchecked Sendable {
         <p id="opened"></p>
         <p><button id="pair-screen" type="button">Pair screen</button></p>
         <p id="pair-opened"></p>
+        <p><button id="choose" type="button">Choose a fixture</button></p>
+        <p id="result"></p>
         <p id="ended">Ended 0</p>
         <p>
         <button id="haptic" type="button">Haptic</button>
@@ -189,24 +203,31 @@ final class FixtureStudioServer: @unchecked Sendable {
           ] },
           { id: "secondary", items: [{ id: "settings", title: "Settings", icon: "settings" }] },
         ] };
-        const active = () => Object.keys(paths).find((id) => paths[id] === location.pathname) ?? null;
+        const active = () => Object.keys(paths).find((id) => paths[id] === location.pathname
+          || (paths[id] !== "/" && location.pathname.startsWith(paths[id] + "/"))) ?? null;
         // Fleet and Media are long pages; the others are shorter than the viewport.
-        const tall = new Set(["fleet", "media"]);
+        const tall = new Set(["/fleet", "/media"]);
+        const updateMetrics = () => {
+          document.getElementById("metrics").textContent =
+            `Viewport ${window.innerWidth}x${window.innerHeight}`;
+        };
+        let renderedPath;
         const render = () => {
           const id = active();
           document.getElementById("page").textContent = location.pathname === "/fleet/screen-1" ? "Screen detail page"
             : id ? `${titles[id]} page` : "No destination";
           document.getElementById("document").textContent = `Document ${documentId}`;
-          document.getElementById("rows").replaceChildren(...(tall.has(id) ? Array.from({ length: 60 }, (_, index) => {
+          document.getElementById("rows").replaceChildren(...(tall.has(location.pathname) ? Array.from({ length: 60 }, (_, index) => {
             const row = document.createElement("div");
             row.className = "row";
             row.textContent = `Row ${index + 1}`;
             return row;
           }) : []));
-          document.getElementById("metrics").textContent =
-            `Viewport ${window.innerWidth}x${window.innerHeight}`;
+          updateMetrics();
+          if (renderedPath !== location.pathname) window.scrollTo(0, 0);
+          renderedPath = location.pathname;
         };
-        window.addEventListener("resize", render);
+        window.addEventListener("resize", updateMetrics);
         document.getElementById("bottom-action").addEventListener("click", () => {
           document.getElementById("bottom-pressed").textContent = "Bottom action pressed";
         });
@@ -246,6 +267,13 @@ final class FixtureStudioServer: @unchecked Sendable {
           }
           if (message?.type === "presentation/ended") {
             document.getElementById("ended").textContent = `Ended ${++ended}`;
+            // Studio settles the one request that opened the presentation.
+            const { presentationId, outcome, value } = message.payload;
+            if (presentationId === pendingChoice) {
+              pendingChoice = null;
+              document.getElementById("result").textContent =
+                `Result ${outcome ?? "cancelled"}${value ? ` ${value.choice}` : ""}`;
+            }
             return true;
           }
           if (message?.type === "alert/action") {
@@ -304,6 +332,23 @@ final class FixtureStudioServer: @unchecked Sendable {
           });
         });
         let presentations = 0;
+        let pendingChoice = null;
+        // A result picker: bounded input in, one typed result out. It is not
+        // dismissible, so the native Cancel asks the page instead.
+        document.getElementById("choose").addEventListener("click", async () => {
+          const presentationId = `p-${documentId}-${++presentations}`;
+          const reply = handler && await send("presentation/open", {
+            presentationId,
+            path: "/__native/modal/fixture/choose",
+            title: "Choose Fixture",
+            size: "compact",
+            dismissible: false,
+            input: { options: ["Alpha", "Beta"] },
+            result: "fixture-choice",
+          });
+          if (reply?.ok) pendingChoice = presentationId;
+          document.getElementById("result").textContent = reply?.ok ? "Choosing" : "Chose in page";
+        });
         document.getElementById("open-sheet").addEventListener("click", async () => {
           const reply = handler && await send("presentation/open", {
             presentationId: `p-${documentId}-${++presentations}`,
@@ -344,7 +389,10 @@ final class FixtureStudioServer: @unchecked Sendable {
           }
           if (config?.payload?.capabilities?.nativeNavigation !== true) return;
           await send("frontend/ready", {
-            capabilities: { nativePresentations: true, nativeAlerts: true, nativeMediaIntake: true, deepLinks: true },
+            capabilities: {
+              nativePresentations: true, presentationWorkflows: true, nativeAlerts: true,
+              nativeMediaIntake: true, deepLinks: true,
+            },
           });
           const reply = await send("navigation/catalog", catalog);
           if (reply.ok) document.getElementById("sidebar").hidden = true;
@@ -366,6 +414,7 @@ final class FixtureStudioServer: @unchecked Sendable {
         </head>
         <body>
         <p id="state">Idle</p>
+        <p id="input"></p>
         <p id="document"></p>
         <p id="action"></p>
         <p><button id="close" type="button">Close from page</button></p>
@@ -383,6 +432,7 @@ final class FixtureStudioServer: @unchecked Sendable {
         const handler = window.webkit?.messageHandlers?.tilecastNative;
         const send = (type, payload) => handler.postMessage({ version: 1, type, payload });
         let current = null;
+        let currentInput = null;
         let shown = 0;
         let scanRequests = 0;
         const pendingScans = new Set();
@@ -393,13 +443,19 @@ final class FixtureStudioServer: @unchecked Sendable {
           switch (message?.type) {
             case "presentation/show":
               current = payload.presentationId;
+              currentInput = payload.result === "fixture-choice" ? payload.input : null;
               history.replaceState(null, "", payload.path);
               text("state", `Showing ${location.pathname.slice("/__native/modal/".length)}, time ${++shown}`);
+              text("input", currentInput ? `Options ${currentInput.options.join(", ")}` : "");
               text("action", "");
               text("scan-result", "");
               void send("presentation/update", {
                 presentationId: current,
-                header: location.pathname.includes("/pair") ? {
+                header: currentInput ? {
+                  title: "Choose Fixture",
+                  navigation: "cancel",
+                  actions: [{ id: "choose", label: "Choose", icon: "select", role: "primary" }],
+                } : location.pathname.includes("/pair") ? {
                   title: "Pair Screen",
                   subtitle: "Made-up pairing",
                 } : {
@@ -420,12 +476,20 @@ final class FixtureStudioServer: @unchecked Sendable {
             case "presentation/action":
               if (payload.presentationId !== current) return false;
               text("action", `Action ${payload.actionId}`);
+              if (payload.actionId === "choose" && currentInput) {
+                void send("presentation/complete", {
+                  presentationId: current, value: { choice: currentInput.options[1] },
+                });
+              }
               return true;
             case "alert/action":
               text("chosen", `Sheet chose ${payload.actionId}`);
               return true;
             case "presentation/dismissed":
-              if (payload.presentationId === current) current = null;
+              if (payload.presentationId === current) {
+                current = null;
+                currentInput = null;
+              }
               history.replaceState(null, "", "/__native/modal");
               text("state", "Idle");
               return true;
@@ -473,7 +537,9 @@ final class FixtureStudioServer: @unchecked Sendable {
           if (config?.payload?.capabilities?.systemQrScanner !== true) {
             document.getElementById("scan").hidden = true;
           }
-          await send("frontend/ready", { capabilities: { nativePresentations: true, nativeAlerts: true } });
+          await send("frontend/ready", {
+            capabilities: { nativePresentations: true, presentationWorkflows: true, nativeAlerts: true },
+          });
           await send("presentation/ready", {});
         })();
         </script>

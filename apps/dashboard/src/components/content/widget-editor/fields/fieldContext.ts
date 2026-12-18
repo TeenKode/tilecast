@@ -3,6 +3,8 @@ import type { WidgetConfiguration } from "../widgetEditorModel";
 
 /** Everything one inspector control needs, at any nesting depth. */
 export type InspectorFieldProps = {
+  /** Hosted plugins opt into seconds. Historic widget datetime keeps its precision. */
+  readonly clockProfile?: "plugin";
   readonly field: ContentDefinitionField;
   /** "title" at the root, "items.2.label" inside a repeating group. */
   readonly path: string;

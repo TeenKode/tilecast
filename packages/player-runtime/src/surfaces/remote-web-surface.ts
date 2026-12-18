@@ -9,7 +9,10 @@
  *     clipping, z-order, transitions, transforms and preview capture work
  *     exactly as for other media;
  *   - `host-layer`: the host shows its own view at the viewport this surface
- *     reports. The runtime keeps a transparent placeholder in its layout.
+ *     reports. The runtime keeps a transparent placeholder in its layout;
+ *   - `frame-uri`: the runtime opens the host's single-use isolation
+ *     document in an <iframe> of its own, so the page is clipped, transformed
+ *     and faded like other media. The runtime never scripts that document.
  *
  * Policy stays here, on the runtime clock: the load timeout, interval
  * reloads, fallback, completion and evidence. The host only reports what its
@@ -17,6 +20,7 @@
  */
 import type {
   RemoteWebEventV1,
+  RemoteWebRenderTargetV1,
   RemoteWebViewportV1,
   RuntimeRemoteWebSpecV1,
 } from "../host/contract";
@@ -67,14 +71,19 @@ export class HostRemoteWebSurface implements MediaSurface {
   private readonly key: string;
   private surfaceId: string | null = null;
   private video: HTMLVideoElement | null = null;
+  private frame: HTMLIFrameElement | null = null;
   private targetUri: string | null = null;
   private sourceReady = false;
   private hostLayer = false;
+  /** The page draws in a frame of this element (`frame-uri`). */
+  private inDocument = false;
   private frameCallback: number | null = null;
   private resize: ResizeObserver | null = null;
   private lastViewport = "";
   private lastFrameAt = 0;
   private loaded = false;
+  /** The host saw only a frame load for the page now shown. */
+  private unverifiable = false;
   private streamReady = false;
   /** At least one usable frame reached this element (or the host layer shows the page). */
   private hasVisibleContent = false;
@@ -82,8 +91,10 @@ export class HostRemoteWebSurface implements MediaSurface {
   private failed = false;
   private attempt = 0;
   private retryFallback: HTMLDivElement | null = null;
+  /** A still-live verified document can remain visible until its host reloads. */
+  private retryExistingFrame = false;
   private disposed = false;
-  private resolveReady: ((state?: SurfaceReadiness) => void) | null = null;
+  private resolveReady: ((readiness?: SurfaceReadiness) => void) | null = null;
   private rejectReady: ((reason: Error) => void) | null = null;
 
   constructor(options: RemoteWebSurfaceOptions) {
@@ -136,19 +147,20 @@ export class HostRemoteWebSurface implements MediaSurface {
   }
 
   /** Settle a still-pending prepare: content shows, or it never can. */
-  private settleReady(error: Error | null, state?: SurfaceReadiness): void {
+  private settleReady(error: Error | null, readiness?: SurfaceReadiness): void {
     const resolve = this.resolveReady;
     const reject = this.rejectReady;
     this.resolveReady = null;
     this.rejectReady = null;
     if (!resolve || !reject) return;
     if (error) reject(error);
-    else resolve(state);
+    else resolve(readiness);
   }
 
   activate(): Promise<void> {
     this.shown = true;
-    if (this.retryFallback && this.failed) this.scheduleRetry();
+    if ((this.retryFallback || this.retryExistingFrame) && this.failed)
+      this.scheduleRetry();
     if (this.surfaceId !== null && !this.retryFallback) {
       this.port.setVisible(this.surfaceId, true);
       this.port.setMuted(this.surfaceId, !this.audioEnabled || this.failed);
@@ -179,11 +191,16 @@ export class HostRemoteWebSurface implements MediaSurface {
     this.resize?.disconnect();
     this.releaseVideo();
     this.clearRetryFallback();
+    this.releaseFrame();
     if (this.surfaceId !== null) {
       const presentation = this.spec.presentation;
+      // A frame target's page lives in this element, which is going away:
+      // there is nothing left to keep warm.
       this.port.release(
         this.surfaceId,
-        presentation.lifecycle === "keep_warm" && !this.failed
+        presentation.lifecycle === "keep_warm" &&
+          !this.failed &&
+          !this.inDocument
           ? { key: this.key, warmMs: presentation.warmSeconds * 1_000 }
           : null,
       );
@@ -195,6 +212,7 @@ export class HostRemoteWebSurface implements MediaSurface {
     return {
       surfaceId: this.surfaceId,
       loaded: this.loaded,
+      unverifiable: this.unverifiable,
       streamReady: this.streamReady,
       failed: this.failed,
     };
@@ -231,6 +249,7 @@ export class HostRemoteWebSurface implements MediaSurface {
     if (adopted) {
       this.surfaceId = adopted.surfaceId;
       this.loaded = adopted.loaded;
+      this.unverifiable = adopted.unverifiable;
       this.port.updateViewport(adopted.surfaceId, this.viewport());
       this.sourceReady = adopted.streamReady;
       if (adopted.target) this.setTarget(adopted.target);
@@ -276,17 +295,21 @@ export class HostRemoteWebSurface implements MediaSurface {
     this.sourceReady = this.sourceReady || state.streamReady;
     this.setTarget(result.target);
     // Events that arrived before the create reply resolved.
+    if (state.loaded && !this.loaded) this.unverifiable = state.unverifiable;
     this.loaded = this.loaded || state.loaded;
     this.maybeReady();
   }
 
-  private setTarget(
-    target: { kind: "media-uri"; uri: string } | { kind: "host-layer" },
-  ): void {
+  private setTarget(target: RemoteWebRenderTargetV1): void {
     if (target.kind === "host-layer") {
       this.hostLayer = true;
       this.streamReady = this.sourceReady;
       this.attach(null);
+    } else if (target.kind === "frame-uri") {
+      this.inDocument = true;
+      this.streamReady = this.sourceReady;
+      if (this.streamReady) this.hasVisibleContent = true;
+      this.attachFrame(target.uri);
     } else {
       this.targetUri = target.uri;
       this.attach(this.sourceReady ? target.uri : null);
@@ -318,6 +341,38 @@ export class HostRemoteWebSurface implements MediaSurface {
       this.resize = new ResizeObserver(() => this.sendViewport());
       this.resize.observe(this.element);
     }
+  }
+
+  /**
+   * Opens the host's isolation document. No sandbox attribute: the host
+   * serves the document with its own policy, and an attributed navigation
+   * would bypass the host's service worker. The runtime never reads it.
+   */
+  private attachFrame(uri: string): void {
+    const frame = document.createElement("iframe");
+    frame.src = uri;
+    frame.title = "";
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.style.width = "100%";
+    frame.style.height = "100%";
+    frame.style.border = "0";
+    frame.style.display = "block";
+    frame.style.background = "transparent";
+    this.releaseFrame();
+    // A retry overlay stays above preroll until the host reports readiness.
+    this.element.prepend(frame);
+    this.frame = frame;
+    if (!this.resize) {
+      this.resize = new ResizeObserver(() => this.sendViewport());
+      this.resize.observe(this.element);
+    }
+  }
+
+  private releaseFrame(): void {
+    if (!this.frame) return;
+    this.frame.remove();
+    this.frame = null;
   }
 
   private sendViewport(): void {
@@ -382,10 +437,17 @@ export class HostRemoteWebSurface implements MediaSurface {
     if (this.disposed) return;
     switch (event.kind) {
       case "loaded":
-        if (this.loaded && this.shown && !this.failed && !this.retryFallback) {
+        this.unverifiable = event.presentation === "unverifiable";
+        if (
+          this.loaded &&
+          this.shown &&
+          !this.failed &&
+          !this.retryFallback &&
+          !this.retryExistingFrame
+        ) {
           // A later load of the same surface (an interval reload): the
           // reference player reports it as a website recovery.
-          this.env.sink.websiteRecovered();
+          this.env.sink.websiteRecovered(this.unverifiable);
           return;
         }
         this.loaded = true;
@@ -395,8 +457,9 @@ export class HostRemoteWebSurface implements MediaSurface {
         this.sourceReady = true;
         if (this.targetUri !== null && this.video === null) {
           this.attach(this.targetUri);
-        } else if (this.hostLayer) {
-          // The host shows the page at our viewport; that is our content.
+        } else if (this.hostLayer || this.inDocument) {
+          // The host shows the page at our viewport, or in our frame; that
+          // is our content.
           this.hasVisibleContent = true;
           this.streamReady = true;
           this.maybeReady();
@@ -408,6 +471,16 @@ export class HostRemoteWebSurface implements MediaSurface {
         }
         return;
       case "navigation-blocked":
+        // A blocked navigation replaces the page in our own frame with the
+        // engine's error document: there is no earlier page left to keep.
+        if (this.inDocument) {
+          this.hasVisibleContent = false;
+          this.retryExistingFrame = false;
+          this.retryTimer.cancelAll();
+          this.failed = false; // Even a previously failed frame lost its old page.
+        }
+        this.fail(event.code ?? event.kind);
+        return;
       case "process-terminated":
         this.fail(event.code ?? event.kind);
         return;
@@ -425,18 +498,21 @@ export class HostRemoteWebSurface implements MediaSurface {
   private maybeReady(): void {
     if (!this.loaded || !this.streamReady || this.failed || this.disposed)
       return;
-    if (!this.resolveReady && !this.retryFallback) return;
+    if (!this.resolveReady && !this.retryFallback && !this.retryExistingFrame)
+      return;
     this.loadTimer.cancelAll();
-    const retryRecovered = this.retryFallback !== null;
+    const retryRecovered =
+      this.retryFallback !== null || this.retryExistingFrame;
+    this.retryExistingFrame = false;
     this.clearRetryFallback();
     if (retryRecovered && this.shown && this.surfaceId !== null) {
       this.port.setVisible(this.surfaceId, true);
       this.port.setMuted(this.surfaceId, !this.audioEnabled);
     }
     if (this.port.takeRecovery() || retryRecovered)
-      this.env.sink.websiteRecovered();
+      this.env.sink.websiteRecovered(this.unverifiable);
     this.scheduleReload();
-    this.settleReady(null);
+    this.settleReady(null, this.unverifiable ? { unverifiable: true } : {});
   }
 
   private scheduleReload(): void {
@@ -461,27 +537,44 @@ export class HostRemoteWebSurface implements MediaSurface {
       this.spec.content.kind === "page" &&
       behavior !== "skip"
     ) {
-      this.showRetryFallback(reason, behavior);
+      if (
+        behavior === "last_success" &&
+        this.frame &&
+        this.hasVisibleContent &&
+        ((this.loaded && !this.unverifiable) || this.retryExistingFrame)
+      ) {
+        // Keep the original host document and its handle: destroying or
+        // reparenting an iframe destroys precisely the state we want to keep.
+        if (!this.retryExistingFrame) this.env.sink.websiteFailed(reason, true);
+        this.retryExistingFrame = true;
+        this.settleReady(null, { websiteFallback: true });
+        if (this.shown) this.scheduleRetry();
+      } else {
+        this.showRetryFallback(reason, behavior);
+      }
       return;
     }
+    this.retryExistingFrame = false;
+    this.retryTimer.cancelAll();
     this.clearRetryFallback();
     if (behavior === "last_success" && this.hasVisibleContent) {
       // The last rendered frame stays on screen, as on Android: report the
       // failure without finishing the item, and never release the video
       // that shows it. A still-pending prepare resolves: content shows.
       this.env.sink.websiteFailed(reason, true);
-      this.settleReady(null);
+      this.settleReady(null, { websiteFallback: true });
       return;
     }
     if (this.surfaceId !== null) this.port.setMuted(this.surfaceId, true);
     this.releaseVideo();
+    this.releaseFrame();
     if (behavior === "fallback_image" && presentation.fallbackSrc) {
       const image = showFallbackImage(this.element, presentation.fallbackSrc);
       this.env.sink.websiteFailed(reason, true);
       image.onload = () => {
         if (this.disposed) return;
         this.env.sink.fallbackShown();
-        this.settleReady(null);
+        this.settleReady(null, { websiteFallback: true });
       };
       image.onerror = () => {
         if (this.disposed) return;
@@ -543,6 +636,9 @@ export class HostRemoteWebSurface implements MediaSurface {
       this.env.sink.websiteFailed(reason, true);
     }
     this.releaseVideo();
+    this.releaseFrame();
+    this.inDocument = false;
+    this.unverifiable = false;
     if (this.surfaceId !== null) this.port.release(this.surfaceId, null);
     this.surfaceId = null;
     this.targetUri = null;
@@ -557,7 +653,19 @@ export class HostRemoteWebSurface implements MediaSurface {
 
   private scheduleRetry(): void {
     this.retryTimer.cancelAll();
-    this.retryTimer.after(this.retryIntervalMs, () => this.startLoad());
+    this.retryTimer.after(this.retryIntervalMs, () => {
+      if (this.retryExistingFrame && this.surfaceId !== null) {
+        this.failed = false;
+        this.loaded = false;
+        this.loadTimer.after(
+          this.spec.presentation.loadTimeoutSeconds * 1_000,
+          () => this.fail("load timeout", true),
+        );
+        this.port.reload(this.surfaceId);
+      } else {
+        this.startLoad();
+      }
+    });
   }
 
   private clearRetryFallback(): void {

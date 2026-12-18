@@ -11,6 +11,7 @@ import {
   type StatusKind,
 } from "@tilecast/player-runtime/projection";
 import { stopForState } from "@tilecast/player-activity";
+import { advanceAgenda, prepareAgenda } from "./agenda";
 import { ActivityEngine } from "./activity/engine";
 import { PlayerAPI, PlayerAPIError, serverUnreachable } from "./api";
 import {
@@ -32,6 +33,10 @@ import {
   encodeCapabilitySet,
 } from "./capability-providers";
 import { CompanionBridge } from "./companion-bridge";
+import { CaptureGate } from "./capture/gate";
+import { LiveCoordinator } from "./capture/live";
+import { PreviewCoordinator } from "./capture/preview";
+import { TabCaptureSource } from "./capture/tab-source";
 import {
   browserStatus,
   controllingShellVersion,
@@ -62,14 +67,21 @@ import {
   type HostState,
 } from "./lifecycle";
 import { installMediaAuthorization } from "./media-authorization";
-import { decideRest } from "./policy";
+import { decideRest, disabledPresentation } from "./policy";
+import {
+  loadPlaybackDisabled,
+  savePlaybackDisabled,
+} from "./storage/playback-flag";
+import { PlayerSocket } from "./player-socket";
+import { ProgressTracker } from "./progress";
 import { reconcileSelection, type ReconcileMemory } from "./reconcile";
-import { restoreLocalActivation } from "./restore";
+import { checkActiveResources, restoreLocalActivation } from "./restore";
 import { loadRuntime, registerShell } from "./runtime-boot";
 import {
   discardActivation,
   type PreparedActivation,
 } from "./storage/activation";
+import { result as requestResult } from "./storage/database";
 import { IndexedObjects } from "./storage/index";
 import { OPFSFiles } from "./storage/opfs";
 import {
@@ -79,6 +91,13 @@ import {
 } from "./storage/persistence";
 import { VerifiedStore } from "./storage/verified-store";
 import { ShellUpdate } from "./shell-update";
+import { BrowserRemoteWeb, workerRegistration } from "./remote-web/host";
+import {
+  TELEMETRY_INTERVAL_MS,
+  TelemetryAccumulator,
+  TelemetryQueue,
+  telemetrySample,
+} from "./telemetry";
 
 declare const __HOST_VERSION__: string;
 
@@ -133,6 +152,19 @@ export class BrowserPlayer {
   private commandPlan: PresentationPlan | null = null;
   private readonly capabilityProviders = new CapabilityProviderRegistry();
   private companion: CompanionBridge | undefined;
+  private readonly captureGate = new CaptureGate();
+  private tabCapture: TabCaptureSource | undefined;
+  private preview: PreviewCoordinator | undefined;
+  private live: LiveCoordinator | undefined;
+  /**
+   * The one Player socket for this page's binding. It is independent of
+   * the Companion and of capture: turning capture off never takes the
+   * Screen offline.
+   */
+  private readonly socket: PlayerSocket;
+  private readonly progress = new ProgressTracker();
+  private readonly telemetry = new TelemetryAccumulator();
+  private readonly telemetryQueue = new TelemetryQueue();
   private reportedCapabilities: string | undefined;
   private link:
     { server: { installationId: string }; bound: BrowserSession } | undefined;
@@ -148,15 +180,21 @@ export class BrowserPlayer {
   );
 
   private currentItemId: string | undefined;
+  private currentItemStartedAtMs: number | undefined;
   private lastPlaybackError: string | undefined;
   private lastHealthyAtMs: number | undefined;
   private lastSyncAtMs: number | undefined;
   private storage: StorageFacts | undefined;
-  private storageReadAt = 0;
+  private storageReadAt = -Infinity;
   private shellVersion: string | undefined;
-  private integrityCheckedAt = 0;
+  private integrityCheckedAt = -Infinity;
   private preparing = false;
   private activeHoursState: "active" | "off_hours" = "active";
+  /** An operator disabled playback on this binding (`disable_playback`). */
+  private playbackDisabled = false;
+  /** Why nothing plays while `state.resting` holds the screen. */
+  private heldBy: "rest" | "disabled" | undefined;
+  private readonly remoteWeb: BrowserRemoteWeb | null;
 
   constructor(environment: PlayerEnvironment) {
     this.database = environment.database;
@@ -167,7 +205,16 @@ export class BrowserPlayer {
       !document.hidden,
       (document as { wasDiscarded?: boolean }).wasDiscarded === true,
     );
-    this.bridge = runtimeHost({
+    // Remote pages need the worker's single-use container documents. Boot
+    // guarantees a controller before the Runtime loads.
+    this.remoteWeb = navigator.serviceWorker?.controller
+      ? new BrowserRemoteWeb(
+          (event) => this.bridge.send({ type: "remote-web", event }),
+          workerRegistration(),
+        )
+      : null;
+    const runtime = runtimeHost({
+      ...(this.remoteWeb ? { remoteWeb: this.remoteWeb.members() } : {}),
       info: {
         host: "browser",
         hostVersion: __HOST_VERSION__,
@@ -182,6 +229,15 @@ export class BrowserPlayer {
       evidence: (value) => this.onEvidence(value),
       error: (value) => this.onPlaybackError(value),
     });
+    // Capture policy sees everything the Runtime is asked to show,
+    // including the pairing code, before the Runtime shows it.
+    this.bridge = {
+      host: runtime.host,
+      send: (message: Parameters<typeof runtime.send>[0]) => {
+        this.captureGate.observe(message);
+        runtime.send(message);
+      },
+    };
     // The optional Companion contributes providers when it is installed
     // and granted; without it the bridge stays silent.
     this.companion = new CompanionBridge(
@@ -189,11 +245,42 @@ export class BrowserPlayer {
       __HOST_VERSION__,
     );
     this.companion.attach();
+    this.tabCapture = new TabCaptureSource(this.companion);
+    this.socket = new PlayerSocket({
+      url: () => {
+        const url = new URL("/api/v1/player/socket", location.origin);
+        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+        if (this.api.slotId)
+          url.searchParams.set("browserSlot", this.api.slotId);
+        return url.href;
+      },
+      playerVersion: __HOST_VERSION__,
+      nudge: (kind) => {
+        if (kind === "preview") this.preview?.wake();
+        else if (kind === "live") this.live?.wake();
+        else this.wake.dispatchEvent(new Event("wake"));
+      },
+      // A lost socket may mean a revoked session or a Server restart. Poll
+      // now: the HTTP answer says which, and polling covers the gap.
+      connectivity: (connected) => {
+        if (!connected) this.wake.dispatchEvent(new Event("wake"));
+      },
+    });
+    this.abort.signal.addEventListener(
+      "abort",
+      () => {
+        // Nothing this page started capturing may leave after it stops.
+        this.captureGate.revoke();
+        this.socket.stop("player stopped");
+      },
+      { once: true },
+    );
   }
 
   /** The Player stops: its page is going away or the host is shutting down. */
   stop(): void {
     this.abort.abort();
+    this.remoteWeb?.stop();
   }
 
   // ----------------------------------------------------------- Runtime reports
@@ -215,9 +302,14 @@ export class BrowserPlayer {
       this.currentItemId = value.itemId.startsWith("layout-")
         ? value.itemId.slice("layout-".length)
         : value.itemId;
+      this.currentItemStartedAtMs = this.correctedNow();
     }
+    // A hidden, frozen, unauthorized or unanchored page proves nothing, and
+    // only evidence the item owes is progress (the rule Player Core uses).
     if (!meaningfulEvidence(this.state)) return;
-    this.lastHealthyAtMs = this.correctedNow();
+    const now = this.correctedNow();
+    if (this.progress.observe(value.kind, value.itemId ?? undefined, now))
+      this.lastHealthyAtMs = now;
   }
 
   private onPlaybackError(value: PlaybackErrorReportV1): void {
@@ -270,6 +362,7 @@ export class BrowserPlayer {
         kind: item.kind,
         durationMs: item.durationMs,
       }));
+      this.progress.activate(items);
       this.activity?.proof.activate({
         selection: next.policy?.selection ?? null,
         manifestVersion: next.policy?.manifestVersion,
@@ -277,6 +370,7 @@ export class BrowserPlayer {
       });
       if (restart) this.activity?.proof.restart(restart);
     } else {
+      this.progress.clear();
       const stop = stopForState(presentation.state);
       this.activity?.proof.deactivate(stop.reason, stop.result);
     }
@@ -289,20 +383,35 @@ export class BrowserPlayer {
     if (this.restTimer) clearTimeout(this.restTimer);
     const decision = decideRest(this.active?.policy, Date.now());
     this.activeHoursState = decision.state;
+    // Rest outranks a disabled Screen, as in Player Core's activation gate.
+    const disabled = decision.resting
+      ? undefined
+      : disabledPresentation(this.active?.policy, this.playbackDisabled);
+    const heldBy = decision.resting
+      ? "rest"
+      : disabled
+        ? "disabled"
+        : undefined;
     const was = this.state.resting;
-    this.state.resting = decision.resting;
-    if (decision.resting && !was) {
-      // Nothing plays while the screen rests: end what was counted, show the
-      // configured surface, and let the display sleep.
-      const stop = stopForState("sleep");
-      this.activity?.proof.deactivate(stop.reason, stop.result);
+    const wasHeldBy = this.heldBy;
+    this.heldBy = heldBy;
+    this.state.resting = heldBy !== undefined;
+    if (heldBy && heldBy !== wasHeldBy) {
+      // Nothing plays while the screen is held: end what was counted and
+      // show the surface. A resting display may sleep; a disabled one says
+      // so on screen, as a native Player does.
+      if (!was) {
+        const stop = stopForState(heldBy === "rest" ? "sleep" : "disabled");
+        this.activity?.proof.deactivate(stop.reason, stop.result);
+        this.progress.clear();
+      }
       this.bridge.send({
         type: "presentation",
-        presentation: decision.presentation,
+        presentation: heldBy === "rest" ? decision.presentation : disabled!,
       });
-      void this.display.setAwakeWanted(false);
+      void this.display.setAwakeWanted(heldBy !== "rest");
       this.shellUpdate.settle();
-    } else if (!decision.resting && was) {
+    } else if (!heldBy && was) {
       void this.display.setAwakeWanted(true);
       if (this.active) this.publish(this.active);
       else this.surface("connecting");
@@ -353,11 +462,20 @@ export class BrowserPlayer {
       await this.readiness;
       this.memory.generation = this.active?.generation ?? 0;
       this.memory.clockOffsetMs = this.active?.policy?.clockOffsetMs ?? 0;
-      // A restored activation is shown only if the policy allows it now.
+      // A restart can cross an already prepared schedule boundary.
+      await this.advanceOffline();
+      // A restored activation is shown only if the policy allows it now,
+      // and not while an operator has disabled playback.
+      if (this.active)
+        await this.restorePlaybackDisabled(
+          this.active.slotId,
+          this.active.bindingId,
+        );
       this.applyRest();
       if (this.active && !this.state.resting) this.publish(this.active);
       void this.refreshStorage(true);
       this.listenForWakes();
+      this.sampleTelemetry();
       await this.loop();
     } catch {
       this.recovery = null;
@@ -402,8 +520,8 @@ export class BrowserPlayer {
     }
   }
 
-  private exclusively<T>(run: () => Promise<T>): Promise<T> {
-    return navigator.locks.request("tilecast-player-cas", run);
+  private async exclusively<T>(run: () => Promise<T>): Promise<T> {
+    return await navigator.locks.request("tilecast-player-cas", run);
   }
 
   private async openActivity(slotId: string): Promise<void> {
@@ -419,6 +537,7 @@ export class BrowserPlayer {
       },
       {
         eligible: () => proofEligible(this.state),
+        playerVersion: __HOST_VERSION__,
         // A write the browser refuses must be visible, not silent.
         onStorageError: (error) =>
           console.error("Browser Player could not store Activity", error),
@@ -433,16 +552,105 @@ export class BrowserPlayer {
         retryItem: () => this.retryItem(),
         skipItem: () => this.skipItem(),
         identify: (seconds) => this.identify(seconds),
+        clearMediaCache: () => this.clearMediaCache(),
+        selfTest: () => this.selfTest(),
+        restart: () => location.reload(),
+        setPlaybackDisabled: (disabled) => this.setPlaybackDisabled(disabled),
       }),
       this.capabilityProviders,
     );
+  }
+
+  // ------------------------------------------------------------------ capture
+
+  /**
+   * Previews start with the first Server link. Without a Companion grant
+   * they report that capture is off; with one they upload the tab's
+   * presented pixels. Both stop with the page.
+   */
+  private startCapture(): void {
+    if (this.preview || !this.tabCapture) return;
+    const source = this.tabCapture;
+    const preview = new PreviewCoordinator({
+      request: (path) => this.api.request(path),
+      upload: (path, form) => this.api.upload(path, form),
+      source,
+      gate: this.captureGate,
+      playerVersion: __HOST_VERSION__,
+      wallNow: () => this.correctedNow(),
+    });
+    this.preview = preview;
+    // Watch Live sends on the Host's socket; it never opens or closes it.
+    const live = new LiveCoordinator({
+      request: (path) => this.api.request(path),
+      socket: this.socket,
+      source,
+      gate: this.captureGate,
+      wallNow: () => this.correctedNow(),
+    });
+    this.live = live;
+    const detach = source.attach();
+    const unwatch = source.onChange(() => {
+      preview.invalidate();
+      live.wake();
+    });
+    this.abort.signal.addEventListener(
+      "abort",
+      () => {
+        unwatch();
+        detach();
+      },
+      { once: true },
+    );
+    void preview.run(this.abort.signal);
+    void live.run(this.abort.signal);
   }
 
   // --------------------------------------------------------------- operations
 
   private async syncNow(): Promise<void> {
     if (!this.link) throw new Error("This Browser Player is not connected.");
-    this.commandPlan = await this.reconcile(this.link.server, this.link.bound);
+    const link = this.link;
+    const plan = await this.reconcile(link.server, link.bound);
+    if (
+      this.link?.bound.bindingId === link.bound.bindingId &&
+      this.link.server.installationId === link.server.installationId
+    )
+      this.commandPlan = plan;
+  }
+
+  /** Kept for the binding that received the command, then applied. */
+  private async setPlaybackDisabled(disabled: boolean): Promise<boolean> {
+    const bound = this.link?.bound;
+    if (!bound) return false;
+    await savePlaybackDisabled(
+      this.database,
+      bound.slotId,
+      bound.bindingId,
+      disabled,
+    );
+    this.playbackDisabled = disabled;
+    this.applyRest();
+    return true;
+  }
+
+  /** Reads the operator's disable for a binding. A failed read changes nothing. */
+  private async restorePlaybackDisabled(
+    slotId: string,
+    bindingId: string,
+  ): Promise<boolean> {
+    try {
+      const disabled = await loadPlaybackDisabled(
+        this.database,
+        slotId,
+        bindingId,
+      );
+      const changed = disabled !== this.playbackDisabled;
+      this.playbackDisabled = disabled;
+      return changed;
+    } catch {
+      return false;
+    }
   }
 
   private reloadPlayback(): boolean {
@@ -462,11 +670,12 @@ export class BrowserPlayer {
     return true;
   }
 
-  private skipItem(): boolean {
-    if (!this.canPlay()) return false;
+  private skipItem(): "skipped" | "synchronized" | "not_ready" {
+    if (!this.canPlay()) return "not_ready";
+    if (this.active?.presentation.timing) return "synchronized";
     this.activity?.proof.skipRequested();
     this.bridge.send({ type: "command", command: "skip-item" });
-    return true;
+    return "skipped";
   }
 
   private identify(durationSeconds: number): boolean {
@@ -479,9 +688,44 @@ export class BrowserPlayer {
     return true;
   }
 
+  /** Content the current activation or its prepared agenda pins stays. */
+  private async clearMediaCache(): Promise<number> {
+    return await this.exclusively(() =>
+      new VerifiedStore(
+        this.index,
+        this.files,
+        Number.MAX_SAFE_INTEGER,
+        Date.now,
+        { session: this.session },
+      ).evictUnpinned(),
+    );
+  }
+
+  /** The same parts, names and states as the native self-test. */
+  private async selfTest(): Promise<string[]> {
+    const state = await requestResult(
+      this.database.transaction("commands").objectStore("commands").count(),
+    ).then(
+      () => "state:ok",
+      () => "state:failed",
+    );
+    const cache = await this.index.list().then(
+      () => "cache:ok",
+      () => "cache:failed",
+    );
+    return [
+      state,
+      cache,
+      this.ready ? "renderer:ready" : "renderer:disconnected",
+      this.socket.ready ? "server:connected" : "server:retrying",
+      this.memory.configRevision !== undefined ? "config:ok" : "config:none",
+    ];
+  }
+
   private canPlay(): boolean {
     return (
       this.active !== undefined &&
+      this.state.localActivationAuthorized &&
       this.state.runtimeActivationAccepted &&
       !this.state.resting &&
       this.active.presentation.presentation.state === "playing"
@@ -502,7 +746,14 @@ export class BrowserPlayer {
       // slows it down, and reconcile as soon as it is visible again.
       wakeNow();
     };
-    addEventListener("online", wakeNow, { signal });
+    addEventListener(
+      "online",
+      () => {
+        this.socket.resume();
+        wakeNow();
+      },
+      { signal },
+    );
     document.addEventListener("visibilitychange", visibility, { signal });
     document.addEventListener(
       "freeze",
@@ -521,6 +772,7 @@ export class BrowserPlayer {
         // its last timer can be trusted until it is re-anchored.
         markClockDiscontinuity(this.state);
         this.activity?.proof.sync();
+        this.socket.resume();
         wakeNow();
       },
       { signal },
@@ -609,13 +861,34 @@ export class BrowserPlayer {
       this.surface("connecting");
     }
     this.state.serverBindingConfirmed = true;
+    const replaced =
+      this.link !== undefined &&
+      (this.link.bound.bindingId !== bound.bindingId ||
+        this.link.bound.slotId !== bound.slotId ||
+        this.link.server.installationId !== server.installationId);
     this.link = { server, bound };
+    if (await this.restorePlaybackDisabled(bound.slotId, bound.bindingId))
+      this.applyRest();
+    // The session is confirmed: connect, or end the socket's wait after
+    // refused upgrades. A new binding never keeps the old socket.
+    if (replaced) {
+      this.commandPlan = null;
+      this.telemetryQueue.clear();
+      // A capture grant belongs to the binding the person saw: a new
+      // binding needs the person again.
+      this.tabCapture?.revoke("binding_replaced");
+      this.socket.restart();
+    } else {
+      this.socket.start();
+    }
+    this.startCapture();
     const plan = foregroundEligible(this.state)
       ? await this.reconcile(server, bound)
       : null;
     await this.refreshStorage();
     await this.refreshShellVersion();
     await this.heartbeat();
+    await this.flushTelemetry();
     // Commands and Activity follow the heartbeat, so an operator sees the
     // Player's current state before its answer.
     const nextPlan = await this.pollCommands(plan);
@@ -627,7 +900,9 @@ export class BrowserPlayer {
     );
     await this.display.maintain();
     await this.finishUpdate();
-    return nextPlan;
+    // The operator disabled playback for this binding; keep normal heartbeats
+    // and command polling, without waking at every schedule boundary.
+    return this.playbackDisabled ? null : nextPlan;
   }
 
   private async pollCommands(
@@ -659,6 +934,7 @@ export class BrowserPlayer {
           support: () => this.ready?.support,
           signal: this.abort.signal,
           storeOptions: { session: this.session },
+          reanchor: !this.state.clockAnchored,
           exclusively: (run) => this.exclusively(run),
         },
         this.memory,
@@ -666,12 +942,58 @@ export class BrowserPlayer {
       if (result.changed) {
         this.active = result.activation;
         this.state.localActivationAuthorized = true;
-        if (!this.state.resting) this.publish(this.active);
+        // A plugin-only refresh keeps the presented activation: only the
+        // plugin snapshot goes to the Runtime, so playback and the proof
+        // of play continue.
+        if (!this.state.resting) {
+          if (result.pluginOnly) this.bridge.send(this.active.plugins);
+          else this.publish(this.active);
+        }
       }
       markReconciled(this.state);
       this.lastSyncAtMs = this.correctedNow();
       // A fresh policy may move the rest boundary: evaluate it now.
       this.applyRest();
+      const active = this.active;
+      if (
+        result.upcoming?.length &&
+        active &&
+        this.state.localActivationAuthorized
+      ) {
+        try {
+          const agenda = await this.exclusively(async () => {
+            const store = new VerifiedStore(
+              this.index,
+              this.files,
+              Number(result.config.cache?.["maximumBytes"] ?? 2 * 1024 ** 3),
+              Date.now,
+              { session: this.session },
+            );
+            // A speculative transfer must not stall heartbeats or commands.
+            const signal = AbortSignal.any([
+              this.abort.signal,
+              AbortSignal.timeout(POLL_MS),
+            ]);
+            return prepareAgenda(
+              this.database,
+              this.index,
+              store,
+              active,
+              result,
+              (path) => this.api.media(path, signal),
+            );
+          });
+          if (agenda) active.agenda = agenda;
+        } catch (error) {
+          if (
+            error instanceof PlayerAPIError &&
+            [401, 403].includes(error.status)
+          )
+            throw error;
+          // A future download or quota failure cannot interrupt the current
+          // selection. The next successful poll retries preparation.
+        }
+      }
       return result.plan;
     } finally {
       this.preparing = false;
@@ -685,9 +1007,12 @@ export class BrowserPlayer {
    */
   private async verifyActivation(): Promise<void> {
     const active = this.active;
-    if (!active || Date.now() - this.integrityCheckedAt < INTEGRITY_CHECK_MS)
+    if (
+      !active ||
+      performance.now() - this.integrityCheckedAt < INTEGRITY_CHECK_MS
+    )
       return;
-    this.integrityCheckedAt = Date.now();
+    this.integrityCheckedAt = performance.now();
     const intact = await this.exclusively(async () => {
       const store = new VerifiedStore(
         this.index,
@@ -696,15 +1021,51 @@ export class BrowserPlayer {
         Date.now,
         { session: this.session },
       );
-      for (const resource of active.resources) {
-        if (!(await store.trusted(resource))) return false;
-      }
-      return true;
+      return checkActiveResources(this.database, store, active);
     });
     if (!intact) {
       this.state.localActivationAuthorized = false;
       this.memory.key = "";
       this.activity?.proof.sync();
+    }
+  }
+
+  private async advanceOffline(): Promise<boolean> {
+    const active = this.active;
+    const first = active?.agenda?.intervals[0];
+    if (
+      !first ||
+      !active ||
+      !this.state.localActivationAuthorized ||
+      !this.state.clockAnchored ||
+      !foregroundEligible(this.state) ||
+      this.correctedNow() < Date.parse(first.start)
+    )
+      return false;
+    try {
+      const next = await this.exclusively(() =>
+        advanceAgenda(
+          this.database,
+          new VerifiedStore(
+            this.index,
+            this.files,
+            Number.MAX_SAFE_INTEGER,
+            Date.now,
+            { session: this.session },
+          ),
+          active,
+          this.correctedNow(),
+          this.ready?.support,
+        ),
+      );
+      if (!next) return false;
+      this.active = next;
+      this.memory.key = "";
+      this.memory.generation = next.generation;
+      return true;
+    } catch {
+      // Retain the last verified activation if the browser evicted a future object.
+      return false;
     }
   }
 
@@ -727,8 +1088,9 @@ export class BrowserPlayer {
   }
 
   private async refreshStorage(force = false): Promise<void> {
-    if (!force && Date.now() - this.storageReadAt < STORAGE_REFRESH_MS) return;
-    this.storageReadAt = Date.now();
+    if (!force && performance.now() - this.storageReadAt < STORAGE_REFRESH_MS)
+      return;
+    this.storageReadAt = performance.now();
     this.storage = await storageFacts(navigator.storage, force);
   }
 
@@ -763,7 +1125,8 @@ export class BrowserPlayer {
         uptimeSeconds: performance.now() / 1000,
         ...(this.currentItemId ? { currentItemId: this.currentItemId } : {}),
         playing,
-        resting: this.state.resting,
+        resting: this.heldBy === "rest",
+        playbackDisabled: this.playbackDisabled,
         support: this.ready?.support,
         selection: plan?.selection,
         manifestVersion: this.memory.manifestVersion,
@@ -812,6 +1175,106 @@ export class BrowserPlayer {
   }
 
   /**
+   * Observes the page once a second and queues one telemetry sample a
+   * minute, as native Player Core does. Time is measured, not ticks
+   * counted, because a hidden page's timers are throttled.
+   */
+  private sampleTelemetry(): void {
+    let last = performance.now();
+    let sampledAt = last;
+    const observe = () => {
+      const now = performance.now();
+      const playing =
+        this.active?.presentation.presentation.state === "playing" &&
+        this.state.localActivationAuthorized &&
+        !this.state.resting;
+      this.telemetry.observe(
+        {
+          bound: this.link !== undefined,
+          connected: this.socket.ready,
+          playing,
+          // Hidden or frozen playback is on no one's screen: not healthy.
+          healthy:
+            playing &&
+            foregroundEligible(this.state) &&
+            this.progress.lastProgressAtMs !== undefined,
+        },
+        now - last,
+      );
+      last = now;
+      if (now - sampledAt < TELEMETRY_INTERVAL_MS) return;
+      sampledAt = now;
+      const interval = this.telemetry.take();
+      // An unbound page has no Server to report to.
+      if (!this.link) return;
+      const iso = (ms: number | undefined) =>
+        ms === undefined ? undefined : new Date(ms).toISOString();
+      this.telemetryQueue.push(
+        telemetrySample(
+          this.correctedNow(),
+          {
+            playerFamily: "browser",
+            playerVersion: __HOST_VERSION__,
+            ...(this.currentItemId
+              ? { currentItemId: this.currentItemId }
+              : {}),
+            ...(iso(this.currentItemStartedAtMs)
+              ? { itemStartedAt: iso(this.currentItemStartedAtMs) }
+              : {}),
+            ...(iso(this.progress.lastProgressAtMs)
+              ? {
+                  lastMeaningfulProgressAt: iso(this.progress.lastProgressAtMs),
+                }
+              : {}),
+            rendererState: this.progress.state(
+              this.ready !== undefined,
+              (this.memory.plan?.compatibility.failures.length ?? 0) > 0,
+            ),
+            ...(this.storage?.usageBytes !== undefined
+              ? { cacheUsedBytes: this.storage.usageBytes }
+              : {}),
+            ...(this.storage?.quotaBytes !== undefined
+              ? { cacheLimitBytes: this.storage.quotaBytes }
+              : {}),
+            ...(this.storage?.availableBytes !== undefined
+              ? { freeStorageBytes: this.storage.availableBytes }
+              : {}),
+            processUptimeSeconds: now / 1000,
+            clockOffsetSeconds: this.memory.clockOffsetMs / 1000,
+          },
+          interval,
+        ),
+      );
+    };
+    observe();
+    const timer = setInterval(observe, 1_000);
+    this.abort.signal.addEventListener("abort", () => clearInterval(timer), {
+      once: true,
+    });
+  }
+
+  /**
+   * Sends queued samples. A refused session stops the cycle as usual; any
+   * other failure keeps the samples for the next pass and never delays
+   * commands or Activity.
+   */
+  private async flushTelemetry(): Promise<void> {
+    try {
+      await this.telemetryQueue.flush(
+        async (sample) => {
+          await this.api.request("/api/v1/player/telemetry", sample);
+        },
+        (error) =>
+          error instanceof PlayerAPIError &&
+          [400, 413, 422].includes(error.status),
+      );
+    } catch (error) {
+      if (error instanceof PlayerAPIError && [401, 403].includes(error.status))
+        throw error;
+    }
+  }
+
+  /**
    * A waiting Host update is taken only while the screen rests outside active
    * hours, never during playback. It then reloads, so the new Host and the
    * Runtime it names start together. A page that missed the takeover because
@@ -837,13 +1300,22 @@ export class BrowserPlayer {
     // it is, nothing counts as confirmed against the server.
     requireReconfirmation(this.state);
     if (serverUnreachable(error)) {
+      if (await this.advanceOffline()) {
+        const wasResting = this.state.resting;
+        this.applyRest();
+        if (this.active && !wasResting && !this.state.resting)
+          this.publish(this.active);
+      }
       if (!this.active)
         this.surface(
           "connecting",
           "Waiting for the Tilecast server",
           "This Browser Player will connect when the server is available.",
         );
+      const next = this.active?.agenda?.intervals[0];
+      const delay = next ? Date.parse(next.start) - this.correctedNow() : 0;
       return Math.min(
+        delay > 0 ? delay : MAX_BACKOFF_MS,
         MAX_BACKOFF_MS,
         backoff === POLL_MS ? UNREACHABLE_FIRST_MS : backoff * 2,
       );
@@ -853,8 +1325,13 @@ export class BrowserPlayer {
       (error instanceof PlayerAPIError && [401, 403].includes(error.status))
     ) {
       // The server said this binding is revoked, replaced, disabled or is a
-      // different installation. Local content is no longer trusted.
+      // different installation. Local content is no longer trusted, and the
+      // socket stops instead of retrying a session that is refused.
       revokeLocalAuthority(this.state);
+      this.tabCapture?.revoke("session_ended");
+      this.socket.stop("session refused");
+      this.telemetryQueue.clear();
+      this.progress.clear();
       const disabled = error instanceof PlayerAPIError && error.status === 403;
       if (!disabled && this.active) {
         await discardActivation(this.database, this.active.slotId);
@@ -874,6 +1351,7 @@ export class BrowserPlayer {
       return disabled ? MAX_BACKOFF_MS : "end";
     }
     if (error instanceof PairingEnded) {
+      this.socket.stop("pairing ended");
       this.surface("unavailable", "Pairing ended", error.message);
       return "end";
     }

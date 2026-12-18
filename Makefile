@@ -1,4 +1,4 @@
-.PHONY: android-build android-check bootstrap build check data-sources-check doctor generate generated-check gofmt-check plugins-check plugins-generate widgets-check demo demo-down demo-logs demo-reset dev dev-dashboard dev-down dev-server dev-server-watch docs-check e2e edge-check edge-e2e edge-linux edge-test player-check player-test windows-check windows-test macos-check macos-test format helper-check quick test watch-dashboard watch-linux
+.PHONY: record-product-tour android-build android-check bootstrap build check data-sources-check doctor generate generated-check gofmt-check plugins-check plugins-generate widgets-check demo demo-down demo-logs demo-reset dev dev-dashboard dev-down dev-server dev-server-watch docs-check e2e edge-check edge-e2e edge-linux edge-test player-check player-test windows-check windows-test macos-check macos-test format helper-check quick test watch-dashboard
 
 bootstrap:
 	npm install
@@ -6,7 +6,7 @@ bootstrap:
 	cd apps/cli && go mod download
 
 gofmt-check:
-	@cd apps/server && files="$$(gofmt -l . ../../plugins ../../packages/plugin-sdk/go ../../packages/package-sdk/go ../../apps/cli ../../widgets ../../packages/api-client ../../data-sources)"; \
+	@cd apps/server && files="$$(gofmt -l . ../../plugins ../../packages/plugin-sdk/go ../../packages/config-schema/go ../../packages/package-sdk/go ../../apps/cli ../../widgets ../../packages/api-client ../../data-sources)"; \
 	if [ -n "$$files" ]; then printf "Go files requiring gofmt:\n%s\n" "$$files"; exit 1; fi
 
 build:
@@ -44,6 +44,7 @@ check:
 generate:
 	npm run player-contracts:generate
 	npm run ios:icons:generate
+	npm run studio-navigation:generate
 	npm run extensions:generate
 	./scripts/sync-marketplace-catalog.sh
 	cd packages/api-client && go generate ./...
@@ -61,7 +62,7 @@ doctor:
 
 # Bundled plugins and the plugin SDK are separate Go modules in the go.work
 # workspace; the server's commands name them so one run covers all three.
-PLUGIN_GO_PACKAGES = github.com/tilecast/tilecast/plugins/... github.com/tilecast/tilecast/packages/plugin-sdk/go/... github.com/tilecast/tilecast/packages/package-sdk/go/... github.com/tilecast/tilecast/widgets/...
+PLUGIN_GO_PACKAGES = github.com/tilecast/tilecast/plugins/... github.com/tilecast/tilecast/packages/plugin-sdk/go/... github.com/tilecast/tilecast/packages/config-schema/go/... github.com/tilecast/tilecast/packages/package-sdk/go/... github.com/tilecast/tilecast/widgets/...
 
 # The Official Tilecast Plugin Conformance checks that need no compiler:
 # manifests, generated files, boundaries, migrations, and OpenAPI fragments.
@@ -87,7 +88,7 @@ data-sources-check:
 # interaction is mocked, so this needs neither a Wi-Fi adapter nor a running
 # NetworkManager daemon.
 helper-check:
-	python3 -m unittest discover -s apps/player-linux/helper
+	python3 -m unittest discover -s apps/server/tests
 
 # Tilecast Edge (apps/edge). edge-linux and the renderer end-to-end run need
 # the tilecast-edge-dev image (apps/edge/README.md).
@@ -156,15 +157,12 @@ dev-down:
 watch-dashboard:
 	npm run test:watch --workspace @tilecast/dashboard
 
-watch-linux:
-	npm run test:watch --workspace @gibsonmb71/tilecast-player-linux
-
 quick:
 	node scripts/quick-tests.mjs
 
 format:
 	npm run format
-	cd apps/server && gofmt -w $$(find . ../../plugins ../../packages/plugin-sdk/go ../../packages/package-sdk/go ../../apps/cli -name '*.go' -type f)
+	cd apps/server && gofmt -w $$(find . ../../plugins ../../packages/plugin-sdk/go ../../packages/config-schema/go ../../packages/package-sdk/go ../../apps/cli -name '*.go' -type f)
 
 test:
 	npm test
@@ -173,10 +171,9 @@ test:
 	npm test --workspace @tilecast/widget-kit
 	npm test --workspace @tilecast/data-source-sdk
 	npm test --workspace @tilecast/player-runtime
-	npm test --workspace @gibsonmb71/tilecast-player-linux
 	cd apps/server && go test ./... $(PLUGIN_GO_PACKAGES)
 	cd apps/cli && go test ./...
-	python3 -m unittest discover -s apps/player-linux/helper
+	python3 -m unittest discover -s apps/server/tests
 
 docs-check:
 	bash scripts/check-docs-ste.sh
@@ -203,3 +200,10 @@ demo-down:
 # Browser smoke tests against a running demo (make demo first).
 e2e:
 	npm run test:e2e
+
+# Homepage product tour: records the four chapters from a running Demo Mode
+# Server (make demo) with rrweb, packages them for apps/docs, and writes the
+# manifest. CHAPTER=create records one. See e2e/product-tour/README.md.
+record-product-tour:
+	npx playwright test -c e2e/product-tour/playwright.config.ts $(if $(CHAPTER),-g $(CHAPTER))
+	node e2e/product-tour/manifest.mjs $(CHAPTER)

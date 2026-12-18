@@ -1,5 +1,5 @@
 import { TriangleAlert } from "lucide-react";
-import type { CSSProperties } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { Badge } from "../ui/badge";
@@ -34,32 +34,41 @@ export function PlaybackCalendarBlock({
 }) {
   const { t } = useTranslation(["schedules", "screens"]);
   const selection = block.selection;
-  const timeOptions: Intl.DateTimeFormatOptions = {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName:
-      day.getTimezoneOffset() === dayEnd.getTimezoneOffset()
-        ? undefined
-        : "short",
-  };
-  const time = new Intl.DateTimeFormat(locale, timeOptions);
-  const preciseTime = new Intl.DateTimeFormat(locale, {
-    ...timeOptions,
-    second: "2-digit",
-  });
-  const dateLabel = new Intl.DateTimeFormat(locale, {
-    weekday: "long",
-    month: "short",
-    day: "numeric",
-  }).format(day);
+  const crossesOffsetChange =
+    day.getTimezoneOffset() !== dayEnd.getTimezoneOffset();
+  const clocks = useMemo(() => {
+    const options: Intl.DateTimeFormatOptions = {
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: crossesOffsetChange ? "short" : undefined,
+    };
+    return {
+      minute: new Intl.DateTimeFormat(locale, options),
+      second: new Intl.DateTimeFormat(locale, {
+        ...options,
+        second: "2-digit",
+      }),
+    };
+  }, [locale, crossesOffsetChange]);
+  const dateFormat = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        weekday: "long",
+        month: "short",
+        day: "numeric",
+      }),
+    [locale],
+  );
+  const dateLabel = dateFormat.format(day);
   const range = (start: Date, end: Date) => {
-    const format = start.getSeconds() || end.getSeconds() ? preciseTime : time;
+    const time =
+      start.getSeconds() || end.getSeconds() ? clocks.second : clocks.minute;
     return t("agenda.timeRange", {
-      from: format.format(start),
+      from: time.format(start),
       to:
         end.getTime() === dayEnd.getTime()
           ? t("agenda.midnight")
-          : format.format(end),
+          : time.format(end),
     });
   };
   const timeLabel = allDay ? t("agenda.allDay") : range(block.start, block.end);

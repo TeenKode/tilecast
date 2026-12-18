@@ -5,22 +5,41 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.tilecast.player.BuildConfig
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.tilecast.player.network.ApiException
 import org.tilecast.player.network.PlayerUpdateMetadata
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.io.File
 import java.time.Instant
 import java.nio.file.Files
 
 class PlayerUpdateManagerTest {
-    private val update=PlayerUpdateMetadata("release",BuildConfig.APPLICATION_ID,9,"0.9.0",23,100,"a".repeat(64),"b".repeat(64),"/apk")
-    @Test fun acceptsMatchingUpgrade(){PlayerUpdateVerifier.validate(update,5,35,ArchiveMetadata(BuildConfig.APPLICATION_ID,9,"b".repeat(64)),"b".repeat(64))}
-    @Test fun rejectsPackageMismatch(){assertThrows(IllegalArgumentException::class.java){PlayerUpdateVerifier.validate(update,5,35,ArchiveMetadata("other.app",9,"b".repeat(64)),"b".repeat(64))}}
-    @Test fun rejectsDowngrade(){assertThrows(IllegalArgumentException::class.java){PlayerUpdateVerifier.validate(update,9,35,ArchiveMetadata(BuildConfig.APPLICATION_ID,9,"b".repeat(64)),"b".repeat(64))}}
-    @Test fun rejectsCertificateMismatch(){assertThrows(IllegalArgumentException::class.java){PlayerUpdateVerifier.validate(update,5,35,ArchiveMetadata(BuildConfig.APPLICATION_ID,9,"c".repeat(64)),"b".repeat(64))}}
-    @Test fun rejectsInstalledCertificateMismatch(){assertThrows(IllegalArgumentException::class.java){PlayerUpdateVerifier.validate(update,5,35,ArchiveMetadata(BuildConfig.APPLICATION_ID,9,"b".repeat(64)),"c".repeat(64))}}
-    @Test fun rejectsUnsupportedSdk(){assertThrows(IllegalArgumentException::class.java){PlayerUpdateVerifier.validate(update.copy(minimumSdk=36),5,35,ArchiveMetadata(BuildConfig.APPLICATION_ID,9,"b".repeat(64)),"b".repeat(64))}}
+    private val applicationId = "org.tilecast.fixture"
+    private val update=PlayerUpdateMetadata("release",applicationId,9,"0.9.0",23,100,"a".repeat(64),"b".repeat(64),"/apk")
+    @Test fun acceptsMatchingUpgrade(){PlayerUpdateVerifier.validate(applicationId,update,5,35,ArchiveMetadata(applicationId,9,"b".repeat(64)),"b".repeat(64))}
+    @Test fun rejectsPackageMismatch(){assertThrows(IllegalArgumentException::class.java){PlayerUpdateVerifier.validate(applicationId,update,5,35,ArchiveMetadata("other.app",9,"b".repeat(64)),"b".repeat(64))}}
+    @Test fun rejectsDowngrade(){assertThrows(IllegalArgumentException::class.java){PlayerUpdateVerifier.validate(applicationId,update,9,35,ArchiveMetadata(applicationId,9,"b".repeat(64)),"b".repeat(64))}}
+    @Test fun rejectsCertificateMismatch(){assertThrows(IllegalArgumentException::class.java){PlayerUpdateVerifier.validate(applicationId,update,5,35,ArchiveMetadata(applicationId,9,"c".repeat(64)),"b".repeat(64))}}
+    @Test fun rejectsInstalledCertificateMismatch(){assertThrows(IllegalArgumentException::class.java){PlayerUpdateVerifier.validate(applicationId,update,5,35,ArchiveMetadata(applicationId,9,"b".repeat(64)),"c".repeat(64))}}
+    @Test fun rejectsUnsupportedSdk(){assertThrows(IllegalArgumentException::class.java){PlayerUpdateVerifier.validate(applicationId,update.copy(minimumSdk=36),5,35,ArchiveMetadata(applicationId,9,"b".repeat(64)),"b".repeat(64))}}
+    @Test fun rejectsWrongArtifactHashOrLengthForTheRightSigner() {
+        val valid = ArchiveMetadata(applicationId, 9, "b".repeat(64), 100, "a".repeat(64))
+        PlayerUpdateVerifier.validate(applicationId, update, 5, 35, valid, "b".repeat(64))
+        for (invalid in listOf(valid.copy(artifactSizeBytes = 99), valid.copy(artifactSha256 = "c".repeat(64)))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                PlayerUpdateVerifier.validate(applicationId, update, 5, 35, invalid, "b".repeat(64))
+            }
+        }
+    }
+
     @Test fun requestsUnattendedSelfUpdateOnAndroid12AndNewer(){assertFalse(PlayerUpdateInstallPolicy.canRequestUnattended(30));assertTrue(PlayerUpdateInstallPolicy.canRequestUnattended(31));assertTrue(PlayerUpdateInstallPolicy.canRequestUnattended(35))}
     @Test fun selectsTheExactRequestedArtifactWhenSeveralAreStaged(){
         val directory=Files.createTempDirectory("tilecast-updates").toFile()
@@ -30,6 +49,43 @@ class PlayerUpdateManagerTest {
         assertEquals(requested.canonicalFile,selectExactStagedArtifact(directory,"release-new","android-tv")?.canonicalFile)
         assertEquals(null,selectExactStagedArtifact(directory,"missing","android-tv"))
         directory.deleteRecursively()
+    }
+    @Test fun blockingFileWorkLeavesTheCallersThreadFree()=runBlocking{
+        val executor=Executors.newSingleThreadExecutor()
+        val main=executor.asCoroutineDispatcher()
+        try{
+            val release=CountDownLatch(1)
+            val work=async(main){blockingIo{release.await(5,TimeUnit.SECONDS)}}
+            // A coroutine on the same single thread can still run while the file work waits.
+            assertEquals("free",withTimeout(2_000){withContext(main){"free"}})
+            release.countDown()
+            assertTrue(work.await())
+        }finally{executor.shutdownNow()}
+    }
+    @Test fun aSecondInstallHandoffIsRefusedWhileOneIsRunning()=runBlocking{
+        val gate=InstallHandoffGate()
+        val started=CompletableDeferred<Unit>()
+        val finish=CompletableDeferred<Unit>()
+        val first=async{gate.runExclusive{started.complete(Unit);finish.await();"first"}}
+        started.await()
+        assertEquals(null,gate.runExclusive{"second"})
+        finish.complete(Unit)
+        assertEquals("first",first.await())
+        assertEquals("third",gate.runExclusive{"third"})
+    }
+    @Test fun cancelledApprovalFinishesHandoffBeforeReleasingTheGate()=runBlocking{
+        val gate=InstallHandoffGate()
+        val started=CompletableDeferred<Unit>()
+        val finish=CompletableDeferred<Unit>()
+        val reported=CompletableDeferred<Unit>()
+        val approval=launch{gate.runExclusive{started.complete(Unit);finish.await();reported.complete(Unit)}}
+        started.await()
+        approval.cancel()
+        assertEquals(null,gate.runExclusive{"second"})
+        finish.complete(Unit)
+        approval.join()
+        assertTrue(reported.isCompleted)
+        assertEquals("third",gate.runExclusive{"third"})
     }
     private val interrupted=UpdateUiState("deployment","0.8.0","0.9.0","installing",100,100,"Installing verified player update",releaseId="release",artifactId="artifact",expectedSha256="a".repeat(64),expectedVersionCode=9,exactPath="/updates/release-artifact.apk")
     @Test fun interruptedStagingOffersARetryWhenTheStagedFileIsStillThere(){
@@ -56,6 +112,7 @@ class PlayerUpdateManagerTest {
         assertFalse(delayed.permissionRequired)
         assertEquals(waiting.exactPath,delayed.exactPath)
         assertEquals(waiting.expectedSha256,delayed.expectedSha256)
+
     }
     @Test fun scheduledInstallProceedsWhenTheServerAcceptsTheReport()=runBlocking{
         assertEquals(ScheduledInstallGate.Proceed,gateScheduledInstall{})

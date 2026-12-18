@@ -1,14 +1,7 @@
+import { newUuid } from "../../lib/uuid";
 import { formatDurationClock } from "../../lib/formatDuration";
 import { formatBytes } from "../../lib/formatBytes";
-import {
-  CircleCheck,
-  Clock,
-  FileUp,
-  FileWarning,
-  RotateCcw,
-  Upload,
-  X,
-} from "lucide-react";
+import { FileUp, RotateCcw, Upload, X } from "lucide-react";
 import { cn } from "cn";
 import {
   useCallback,
@@ -31,23 +24,17 @@ import {
 import type { Asset, AssetStatus } from "../../api/types";
 import { apiErrorMessage, useFormatLocale } from "../../i18n";
 import { useNativeHaptic } from "../../native-host/useNativeSystem";
-import { useNativeMediaIntake } from "../../native-host/useNativeMediaIntake";
+import {
+  carriesExternalFiles,
+  useNativeMediaIntake,
+} from "../../native-host/useNativeMediaIntake";
 import type { MediaIntakeCompletedPayload } from "../../native-host/protocol";
 import { droppedFiles } from "../content/dragDrop";
-import {
-  Attachment,
-  AttachmentAction,
-  AttachmentActions,
-  AttachmentContent,
-  AttachmentDescription,
-  AttachmentMedia,
-  AttachmentTitle,
-} from "../ui/attachment";
+import { AttachmentAction } from "../ui/attachment";
+import { UploadAttachment } from "./UploadAttachment";
 import { Button } from "../ui/button";
 import { Field, FieldLabel } from "../ui/field";
 import { NativeSelect, NativeSelectOption } from "../ui/native-select";
-import { Progress } from "../ui/progress";
-import { Spinner } from "../ui/spinner";
 
 export type MediaUploadState =
   "waiting" | "uploading" | "processing" | "failed" | "ready";
@@ -126,11 +113,18 @@ export function MediaUploadPanel({
   csrf,
   onAsset,
   onActiveChange,
+  needsAssets = false,
   className,
 }: {
   csrf: string;
   /** Called when an upload creates an asset and whenever its status changes. */
   onAsset?: (asset: Asset) => void;
+  /**
+   * The caller uses each uploaded asset. The native host's intake reports
+   * only an outcome, so these uploads use the browser file input, which
+   * also opens the system pickers in a native host.
+   */
+  needsAssets?: boolean;
   /** Reports whether a file is still transferring, for close protection. */
   onActiveChange?: (active: boolean) => void;
   className?: string;
@@ -233,7 +227,7 @@ export function MediaUploadPanel({
   );
 
   const upload = useCallback(
-    async (file: File, id: string = crypto.randomUUID()) => {
+    async (file: File, id: string = newUuid()) => {
       const mimeType = file.type || "application/octet-stream";
       setUploads((current) => {
         const next: MediaUpload = { id, file, uploaded: 0, state: "waiting" };
@@ -295,8 +289,27 @@ export function MediaUploadPanel({
   const drop = (event: DragEvent) => {
     event.preventDefault();
     setDragging(false);
+    // The native overlay and WebKit are exclusive drop targets. If WebKit
+    // actually receives the drop, it owns it even if a native acknowledgement
+    // or cancellation is still in flight.
     if (destination === null) return;
     for (const file of droppedFiles(event.dataTransfer)) void upload(file);
+  };
+  // In a native host, a drag from another app hands the zone to the host's
+  // own drop target, which uploads into the same destination.
+  const armNativeDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (
+      event.relatedTarget instanceof Node &&
+      event.currentTarget.contains(event.relatedTarget)
+    )
+      return;
+    if (destination === null || needsAssets || !nativeIntake.available) return;
+    if (!carriesExternalFiles(event.dataTransfer)) return;
+    setNativeResult(null);
+    void nativeIntake.armDrop(event.currentTarget, {
+      accept: ["image", "video"],
+      ...(destination ? { folderId: destination } : {}),
+    });
   };
   const dismiss = (id: string) =>
     setUploads((current) => current.filter((upload) => upload.id !== id));
@@ -342,6 +355,7 @@ export function MediaUploadPanel({
           "flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed px-6 text-center transition-colors data-dragging:border-primary data-dragging:bg-muted",
           uploads.length ? "py-6" : "py-12",
         )}
+        onDragEnter={armNativeDrop}
         onDragOver={(event) => {
           event.preventDefault();
           setDragging(true);
@@ -361,9 +375,10 @@ export function MediaUploadPanel({
         <Button
           type="button"
           variant="outline"
-          disabled={destination === null}
+          disabled={destination === null || nativeIntake.busy}
+          aria-busy={nativeIntake.busy || undefined}
           onClick={() => {
-            if (!nativeIntake.available) {
+            if (!nativeIntake.available || needsAssets) {
               input.current?.click();
               return;
             }
@@ -444,83 +459,58 @@ function MediaUploadRow({
   const settledRow = item.state === "failed" || item.state === "ready";
 
   return (
-    <Attachment
+    <UploadAttachment
+      name={name}
       state={attachmentState(item.state)}
-      className="w-full"
-      aria-label={name}
-    >
-      <AttachmentMedia
-        variant={
-          item.state === "ready" && item.asset?.thumbnailUrl ? "image" : "icon"
-        }
-      >
-        {item.state === "waiting" ? (
-          <Clock aria-hidden="true" />
-        ) : item.state === "uploading" || item.state === "processing" ? (
-          <Spinner aria-hidden="true" />
-        ) : item.state === "failed" ? (
-          <FileWarning aria-hidden="true" />
-        ) : item.asset?.thumbnailUrl ? (
-          <img src={item.asset.thumbnailUrl} alt="" />
-        ) : (
-          <CircleCheck aria-hidden="true" />
-        )}
-      </AttachmentMedia>
-      <AttachmentContent>
-        <AttachmentTitle>{name}</AttachmentTitle>
-        <AttachmentDescription role="status">
-          {item.state === "waiting"
-            ? t("picker.upload.rowWaiting", {
-                size: formatBytes(item.file.size, locale),
+      thumbnailUrl={item.asset?.thumbnailUrl}
+      description={
+        item.state === "waiting"
+          ? t("picker.upload.rowWaiting", {
+              size: formatBytes(item.file.size, locale),
+            })
+          : item.state === "uploading"
+            ? t("picker.upload.rowUploading", {
+                percent,
+                uploaded: formatBytes(item.uploaded, locale),
+                total: formatBytes(item.file.size, locale),
               })
-            : item.state === "uploading"
-              ? t("picker.upload.rowUploading", {
-                  percent,
-                  uploaded: formatBytes(item.uploaded, locale),
-                  total: formatBytes(item.file.size, locale),
-                })
-              : item.state === "processing"
-                ? processingLabel(t, item.asset)
-                : item.state === "failed"
-                  ? item.error
-                  : readyLabel(t, item.asset)}
-        </AttachmentDescription>
-        {item.state === "uploading" && (
-          <Progress
-            className="mt-2"
-            aria-label={t("media.upload.progressLabel", { name })}
-            value={percent}
-          />
-        )}
-        {item.state === "processing" &&
-          item.asset?.processingProgress != null && (
-            <Progress
-              className="mt-2"
-              aria-label={t("picker.upload.processingProgressLabel", {
-                name,
-              })}
-              value={Math.round(item.asset.processingProgress)}
-            />
-          )}
-      </AttachmentContent>
-      {settledRow && (
-        <AttachmentActions>
-          {retryable && (
+            : item.state === "processing"
+              ? processingLabel(t, item.asset)
+              : item.state === "failed"
+                ? item.error
+                : readyLabel(t, item.asset)
+      }
+      progress={
+        item.state === "uploading"
+          ? { label: t("media.upload.progressLabel", { name }), value: percent }
+          : item.state === "processing" &&
+              item.asset?.processingProgress != null
+            ? {
+                label: t("picker.upload.processingProgressLabel", { name }),
+                value: Math.round(item.asset.processingProgress),
+              }
+            : undefined
+      }
+      actions={
+        settledRow && (
+          <>
+            {retryable && (
+              <AttachmentAction
+                aria-label={t("picker.upload.retryUpload", { name })}
+                onClick={onRetry}
+              >
+                <RotateCcw aria-hidden="true" />
+              </AttachmentAction>
+            )}
             <AttachmentAction
-              aria-label={t("picker.upload.retryUpload", { name })}
-              onClick={onRetry}
+              aria-label={t("picker.upload.dismiss", { name })}
+              onClick={onDismiss}
             >
-              <RotateCcw aria-hidden="true" />
+              <X aria-hidden="true" />
             </AttachmentAction>
-          )}
-          <AttachmentAction
-            aria-label={t("picker.upload.dismiss", { name })}
-            onClick={onDismiss}
-          >
-            <X aria-hidden="true" />
-          </AttachmentAction>
-        </AttachmentActions>
-      )}
-    </Attachment>
+          </>
+        )
+      }
+    />
   );
 }

@@ -5,7 +5,7 @@ description: Show a countdown over normal playback without replacing the current
 
 Install **Countdown Bar** from **Operations** > **Plugins**, then create a countdown from the plugin page.
 
-Choose the message, target time or weekly repeat (with optional seconds), how early the bar should appear, what happens at zero, size, priority, and target screens.
+Choose the message, target time or weekly repeat, how early the bar should appear, what happens at zero, size, priority, and target screens. Both weekly and one-time targets can use seconds. A weekly value such as `10:00:37` keeps its seconds; `10:00` and `10:00:00` represent the same whole minute.
 
 Targets can include all active screens, selected screens, Display Groups, or Locations.
 
@@ -29,6 +29,10 @@ If more than one Countdown Bar is active on a screen, Tilecast uses priority fir
 
 The optional progress fill shows how much of the configured countdown window remains.
 
-Urgency settings can change the appearance as the target gets closer. Motion effects are reduced when the Player exposes a reduced-motion preference.
+Urgency settings can change the appearance as the target gets closer. By default, the three stages start 300, 60, and 10 seconds before the target. Changing the lead time keeps the stage times fixed. Motion effects are reduced when the Player exposes a reduced-motion preference.
 
-Editing an enabled countdown updates the affected screens after their Player configuration refreshes.
+Editing an enabled countdown updates the affected screens after their Player configuration refreshes. A screen that the countdown doesn't reach isn't touched.
+
+## Editing at the same time
+
+If someone else saves a countdown while you're editing it, Tilecast doesn't overwrite their change. You'll see a message and your edits stay on screen. Choose **Reload the latest version**, then make your change again.

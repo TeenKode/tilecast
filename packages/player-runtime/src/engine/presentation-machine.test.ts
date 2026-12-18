@@ -125,6 +125,34 @@ describe("presentation machine", () => {
     expect(h.log.filter((entry) => entry === "image-shown:a")).toHaveLength(3);
   });
 
+  it("keeps an indefinite root Layout mounted across the old 30-second fallback", () => {
+    const h = harness([
+      item("layout", {
+        kind: "layout",
+        durationMs: null,
+        layout: {
+          canvasWidth: 1920,
+          canvasHeight: 1080,
+          background: "#000000",
+          zones: [],
+        },
+      }),
+    ]);
+    const mount = h.mount();
+    h.ready();
+
+    h.clock.advance(120_000);
+
+    expect(h.mount()).toBe(mount);
+    expect(h.stage()!.item.id).toBe("layout");
+    expect(
+      h.log.filter((entry) => entry === "item-started:layout"),
+    ).toHaveLength(1);
+    expect(
+      h.log.filter((entry) => entry === "layout-alive:layout"),
+    ).toHaveLength(4);
+  });
+
   it("starts the image duration only once the image is shown", () => {
     const h = harness([item("a", { durationMs: 5_000 }), item("b")]);
     h.clock.advance(20_000);
@@ -555,6 +583,32 @@ describe("presentation machine", () => {
     h.clock.flush();
     expect(h.stage()!.item.id).toBe("b");
     expect(h.log).toContain("website-loaded:yt");
+  });
+
+  it("reports a website its host could not verify as attempted, not loaded", () => {
+    const remoteWeb = specFromYouTube(
+      { videoId: "M7lc1UVf-VE", fixedDurationSeconds: 20 },
+      null,
+    )!;
+    const h = harness([
+      item("site", { kind: "youtube", src: "", remoteWeb, durationMs: 20_000 }),
+      item("b"),
+    ]);
+    h.actor.send({
+      type: "SURFACE_READY",
+      mount: h.mount(),
+      unverifiable: true,
+    });
+    expect(h.log).toContain("website-unverifiable:site");
+    expect(h.log).not.toContain("website-loaded:site");
+    h.actor.send({
+      type: "WEBSITE_RECOVERED",
+      mount: h.mount(),
+      unverifiable: true,
+    });
+    expect(h.log).not.toContain("website-loaded:site");
+    h.actor.send({ type: "WEBSITE_RECOVERED", mount: h.mount() });
+    expect(h.log).toContain("website-loaded:site");
   });
 
   it("keeps the Website duration for YouTube with a fixed duration", () => {

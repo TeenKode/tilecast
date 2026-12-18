@@ -8,6 +8,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readPages, reachablePages } from "./seo-pages.mjs";
 import { resolveInternal } from "./docs-routes.mjs";
 
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));
@@ -44,7 +45,7 @@ for (const file of htmlFiles(dist)) {
 const reachable = new Set(["/"]);
 const sidebarPage = pages.get("/getting-started/");
 const sidebar =
-  /<nav class="sidebar[^>]*aria-label="Main">[\s\S]*?<\/nav>/.exec(
+  /<nav\b(?=[^>]*\bclass="[^"]*\bsidebar\b[^"]*")(?=[^>]*\baria-label="Main")[^>]*>[\s\S]*?<\/nav>/.exec(
     sidebarPage ?? "",
   )?.[0];
 if (!sidebar) {
@@ -80,4 +81,27 @@ if (unreachable.length > 0) {
   process.exit(1);
 }
 
-console.log(`Navigation check passed for ${pages.size} pages.`);
+// An incoming link alone does not prove a page can be found: two orphan
+// pages can link to each other. Follow only real, crawlable anchor links.
+const parsed = new Map(
+  [...readPages(dist)].filter(([, page]) => page.indexable),
+);
+const crawled = reachablePages(parsed);
+const disconnected = [...parsed.keys()].filter((route) => !crawled.has(route));
+if (disconnected.length) {
+  console.error(
+    `Navigation check failed: ${disconnected.join(", ")} cannot be reached from the home page.`,
+  );
+  process.exit(1);
+}
+const contextual = new Set(
+  [...parsed.values()].flatMap((page) => page.contentLinks),
+);
+const navigationOnly = [...parsed.keys()].filter(
+  (route) => route !== "/" && !contextual.has(route),
+);
+if (navigationOnly.length)
+  console.warn(
+    `Navigation-only pages (consider linking from related content): ${navigationOnly.join(", ")}`,
+  );
+console.log(`Navigation check passed for ${parsed.size} crawlable pages.`);

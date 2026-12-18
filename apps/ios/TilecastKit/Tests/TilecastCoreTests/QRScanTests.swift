@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import WebKit
+@testable import TilecastClient
 @testable import TilecastCore
 
 /// A driver the test completes by hand, so withdrawal can run first.
@@ -330,7 +331,7 @@ actor ScanGate {
     let client = FakeIdentityClient()
 
     func makeHost() -> StudioHost {
-        StudioHost(directory: directory, dataStores: stores, identityClient: client, credentials: InMemoryCredentialStore(), applicationName: "TilecastTests")
+        StudioHost(directory: directory, dataStores: stores, identityClient: client, credentials: InMemoryCredentialStore(), serverNavigation: { _ in .unsupported }, applicationName: "TilecastTests")
     }
 
     func addServer(_ host: String, name: String) throws -> ServerProfile {

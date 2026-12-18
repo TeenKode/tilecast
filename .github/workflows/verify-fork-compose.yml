@@ -1,0 +1,44 @@
+name: Fork Compose migration and rollback
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  migration:
+    if: >-
+      github.repository == 'TeenKode/tilecast' &&
+      github.event.pull_request.number == 53 &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'sync/integration-a25fd-43c3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the exact candidate for this VM only
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64
+          tags: tilecast-compose-ci:candidate-${{ github.event.pull_request.head.sha }}
+          push: false
+          load: true
+          build-args: |
+            VERSION_CHANNEL=development
+            VERSION_COMMIT=${{ github.event.pull_request.head.sha }}
+      - name: Rehearse fork migration and rollback with synthetic data
+        env:
+          CANDIDATE_COMMIT: ${{ github.event.pull_request.head.sha }}
+        run: bash deploy/fork/ci/compose-proof.sh

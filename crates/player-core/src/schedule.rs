@@ -142,7 +142,7 @@ fn local_instant(
     end: bool,
 ) -> Result<i64, ScheduleError> {
     let wanted = day.at(hour, minute, second, 0);
-    let ambiguous = zone.to_ambiguous_zoned(wanted);
+    let ambiguous = zone.to_ambiguous_zoned_datetime(wanted);
     if matches!(ambiguous.offset(), AmbiguousOffset::Gap { .. }) {
         // The first valid wall time is the offset transition itself.
         let before = ambiguous.earlier().map_err(|_| ScheduleError::Invalid)?.timestamp();
@@ -169,7 +169,7 @@ fn windows(schedule: &Schedule, now: Timestamp) -> Result<Vec<Window<'_>>, Sched
         return Err(ScheduleError::Invalid);
     }
     let zone = TimeZone::get(&schedule.timezone).map_err(|_| ScheduleError::Invalid)?;
-    let today = now.to_zoned(zone.clone()).date();
+    let today = now.to_zoned_datetime(zone.clone()).date();
     let start_clock = clock(schedule.daily_start.as_deref())?;
     let end_clock = clock(schedule.daily_end.as_deref())?;
     let start_bound = schedule.start_date.as_deref().map(date).transpose()?;
@@ -202,6 +202,36 @@ fn windows(schedule: &Schedule, now: Timestamp) -> Result<Vec<Window<'_>>, Sched
     Ok(result)
 }
 
+/// The windows of one schedule, or none when the Player cannot interpret it.
+/// A schedule with an unparseable time, an unknown time zone or a type this
+/// Player does not know describes content it cannot place; it must not stop
+/// the other schedules, a Quick Present or an emergency takeover from
+/// resolving.
+fn windows_or_skip(schedule: &Schedule, now: Timestamp) -> Vec<Window<'_>> {
+    windows(schedule, now).unwrap_or_else(|_| {
+        tracing::warn!(component = "schedule", event = "schedule_skipped", schedule_id = %schedule.id);
+        Vec::new()
+    })
+}
+
+/// Refuses a manifest whose schedules this Player cannot interpret. Resolution
+/// skips such a schedule so the rest keep playing; activation uses this check
+/// instead, so a manifest with an unusable schedule never replaces the active
+/// one.
+pub fn validate_schedules(document: &Value, now_ms: i64) -> Result<(), ScheduleError> {
+    resolve(document, now_ms)?;
+    resolve_display_policy(document, now_ms)?;
+    let manifest: Manifest = serde_json::from_value(document.clone()).map_err(|_| ScheduleError::Invalid)?;
+    let now = Timestamp::from_millisecond(now_ms).map_err(|_| ScheduleError::Invalid)?;
+    for schedule in &manifest.schedules {
+        let has_action = schedule.display_action.as_ref().is_some_and(|action| !action.is_null());
+        if schedule.playlist_id.is_some() || schedule.layout_id.is_some() || has_action {
+            windows(schedule, now)?;
+        }
+    }
+    Ok(())
+}
+
 /// Resolves the content to show at an instant, including the next boundary
 /// that must wake the daemon even when the server is offline.
 pub fn resolve(document: &Value, now_ms: i64) -> Result<Selection, ScheduleError> {
@@ -215,7 +245,7 @@ pub fn resolve(document: &Value, now_ms: i64) -> Result<Selection, ScheduleError
     let mut all_windows = Vec::new();
     for schedule in &manifest.schedules {
         if schedule.playlist_id.is_some() || schedule.layout_id.is_some() {
-            all_windows.extend(windows(schedule, now)?);
+            all_windows.extend(windows_or_skip(schedule, now));
         }
     }
     let mut future: Vec<i64> =
@@ -318,7 +348,7 @@ pub fn resolve_display_policy(document: &Value, now_ms: i64) -> Result<DisplayPo
     let mut policy_windows = Vec::new();
     for schedule in &manifest.schedules {
         if schedule.display_action.as_ref().is_some_and(|action| !action.is_null()) {
-            policy_windows.extend(windows(schedule, now)?);
+            policy_windows.extend(windows_or_skip(schedule, now));
         }
     }
     let next_transition_ms =
@@ -427,7 +457,55 @@ mod tests {
         let mut manifest = base();
         manifest["schedules"] = json!([{"id": SCHEDULE, "playlistId": SCHEDULED, "type": "weekly",
             "timezone": "Not/AZone", "priority": 1, "specificity": 1, "dailyStart": "09:00", "dailyEnd": "17:00", "daysOfWeek": [1]}]);
-        assert_eq!(resolve(&manifest, at("2026-07-17T15:00:00Z")), Err(ScheduleError::Invalid));
+        let selected = resolve(&manifest, at("2026-07-17T15:00:00Z")).unwrap();
+        assert_eq!(selected.source, Source::Direct);
+        assert_eq!(selected.playlist_id.unwrap().to_string(), DIRECT);
+    }
+
+    #[test]
+    fn invalid_schedule_does_not_block_a_takeover_or_the_valid_schedules() {
+        const BAD: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+        let broken = [
+            json!({"id": BAD, "playlistId": SCHEDULED, "type": "weekly", "timezone": "Not/AZone", "priority": 99,
+                "specificity": 1, "dailyStart": "09:00", "dailyEnd": "17:00", "daysOfWeek": [1,2,3,4,5]}),
+            json!({"id": BAD, "playlistId": SCHEDULED, "type": "weekly", "timezone": "UTC", "priority": 99,
+                "specificity": 1, "dailyStart": "9am", "dailyEnd": "17:00", "daysOfWeek": [1,2,3,4,5]}),
+            json!({"id": BAD, "playlistId": SCHEDULED, "type": "yearly", "timezone": "UTC", "priority": 99, "specificity": 1}),
+            json!({"id": BAD, "playlistId": SCHEDULED, "type": "one_time", "timezone": "UTC", "priority": 99,
+                "specificity": 1, "oneTimeStart": "later", "oneTimeEnd": "2026-07-17T12:00:00Z"}),
+        ];
+        for bad in broken {
+            let mut manifest = base();
+            manifest["schedules"] = json!([bad.clone(), weekly()]);
+            manifest["takeover"] = json!({"id": SCHEDULE, "playlistId": DIRECT,
+                "activatedAt": "2026-07-17T10:30:00Z", "expiresAt": "2026-07-17T20:00:00Z"});
+            // 15:00Z is inside the takeover and inside the valid weekly window.
+            let during = resolve(&manifest, at("2026-07-17T15:00:00Z")).unwrap();
+            assert_eq!(during.source, Source::Takeover, "{bad}");
+            // The valid schedule still gets its transitions and its turn.
+            assert_eq!(during.next_transition_ms, Some(at("2026-07-17T20:00:00Z")), "{bad}");
+            let after = resolve(&manifest, at("2026-07-17T20:30:00Z")).unwrap();
+            assert_eq!(after.source, Source::Schedule, "{bad}");
+            manifest["takeover"] = Value::Null;
+            let scheduled = resolve(&manifest, at("2026-07-17T15:00:00Z")).unwrap();
+            assert_eq!(scheduled.source, Source::Schedule, "{bad}");
+            assert_eq!(scheduled.schedule_id.unwrap().to_string(), SCHEDULE, "{bad}");
+        }
+    }
+
+    #[test]
+    fn invalid_display_schedule_does_not_block_the_valid_ones() {
+        const OFF: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        const BAD: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+        let mut manifest = base();
+        manifest["schedules"] = json!([
+            {"id": BAD, "displayAction": {"type": "display_power_off"}, "type": "weekly", "timezone": "Not/AZone",
+             "priority": 9, "specificity": 1, "dailyStart": "00:00", "dailyEnd": "23:00", "daysOfWeek": [0,1,2,3,4,5,6]},
+            {"id": OFF, "displayAction": {"type": "display_power_off"}, "type": "weekly", "timezone": "UTC",
+             "priority": 1, "specificity": 1, "dailyStart": "20:00", "dailyEnd": "06:00", "daysOfWeek": [0,1,2,3,4,5,6]}
+        ]);
+        let night = resolve_display_policy(&manifest, at("2026-07-17T22:00:00Z")).unwrap();
+        assert_eq!(night.schedule_id.unwrap().to_string(), OFF);
     }
 
     #[test]
@@ -453,5 +531,17 @@ mod tests {
         assert_eq!(dimmed.schedule_id, Some(DIM.parse().unwrap()), "the higher priority wins");
         // Content selection ignores display schedules entirely.
         assert_eq!(resolve(&manifest, at("2026-07-17T20:30:00Z")).unwrap().source, Source::Direct);
+    }
+
+    #[test]
+    fn activation_refuses_a_schedule_that_resolution_skips() {
+        let mut manifest = base();
+        let mut bad = weekly();
+        bad["timezone"] = json!("Mars/Base");
+        manifest["schedules"] = json!([bad]);
+        assert!(resolve(&manifest, at("2026-07-17T15:00:00Z")).is_ok());
+        assert_eq!(validate_schedules(&manifest, 0), Err(ScheduleError::Invalid));
+        manifest["schedules"] = json!([weekly()]);
+        assert_eq!(validate_schedules(&manifest, 0), Ok(()));
     }
 }

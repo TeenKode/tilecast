@@ -1,32 +1,33 @@
 #!/usr/bin/env bash
 set -eu
 
-# Tilecast Player provisioning for Debian-family Linux signage boxes.
+# Retired Linux Legacy Player recovery for existing Debian-family installations.
 #
 # Served by the Tilecast server, which substitutes its own address below, so a
 # signage box only ever talks to the server an operator already trusts. Nothing
-# here contacts GitHub: the AppImage, its checksum, and the optional AirPlay
-# provisioning script all come from the server.
+# here contacts GitHub. Recovery checks the installed bytes against exact cached
+# metadata; it never downloads or replaces the retired AppImage.
 #
 #   curl -fsSL https://tilecast.example.org/install.sh | sudo bash
 #
-# The run is idempotent. Re-running it upgrades the AppImage in place, repairs
-# the service, and re-checks AirPlay support.
+# Recovery is idempotent for existing installations. Fresh installations are
+# refused; use Tilecast Edge for new Linux screens.
 
 readonly SERVER_URL="__TILECAST_SERVER_URL__"
+readonly INSTALL_NETWORK="__TILECAST_INSTALL_NETWORK__"
 
 WITH_AIRPLAY=1
 WITH_PRESENTATION_NETWORK=1
 KIOSK_USER=""
-CREATE_USER=0
+CHECK_ONLY=0
 
 usage() {
   cat <<'USAGE'
-Usage: install-tilecast-player.sh [options]
+Usage: install-tilecast-player.sh [options] (existing Legacy installation only)
 
   --user NAME        Kiosk account to install for. Defaults to the account that
                      invoked sudo, or "tilecast" when run as root directly.
-  --create-user      Create the kiosk account if it does not exist.
+  --check-only       Verify the installed identity without changing any files or services.
   --without-airplay  Skip AirPlay dependency provisioning.
   --without-presentation-network
                      Skip the Presentation Network helper, which lets a supported
@@ -44,7 +45,11 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --create-user)
-      CREATE_USER=1
+      echo "Legacy Linux is retired; this script cannot create a new kiosk account. Use https://tilecast.org/edge/install/." >&2
+      exit 2
+      ;;
+    --check-only)
+      CHECK_ONLY=1
       shift
       ;;
     --without-airplay)
@@ -67,8 +72,8 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ "$(id -u)" -ne 0 ]; then
-  echo "Run this installer as root: curl -fsSL ${SERVER_URL}/install.sh | sudo bash" >&2
+if [ "${CHECK_ONLY}" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
+  echo "Run Legacy recovery as root: curl -fsSL ${SERVER_URL}/install.sh | sudo bash" >&2
   exit 1
 fi
 
@@ -88,12 +93,8 @@ if [ -z "${KIOSK_USER}" ]; then
   KIOSK_USER="${SUDO_USER:-tilecast}"
 fi
 if ! id "${KIOSK_USER}" >/dev/null 2>&1; then
-  if [ "${CREATE_USER}" -ne 1 ]; then
-    echo "User ${KIOSK_USER} does not exist. Pass --user NAME for an existing account, or --create-user." >&2
-    exit 1
-  fi
-  useradd --create-home --shell /bin/bash "${KIOSK_USER}"
-  echo "Created kiosk account ${KIOSK_USER}."
+  echo "Legacy Linux is retired; no existing kiosk account named ${KIOSK_USER}. Use https://tilecast.org/edge/install/." >&2
+  exit 1
 fi
 if [ "${KIOSK_USER}" = "root" ]; then
   echo "Install for an unprivileged kiosk account, not root. Pass --user NAME." >&2
@@ -106,18 +107,27 @@ if [ -z "${KIOSK_HOME}" ] || [ ! -d "${KIOSK_HOME}" ]; then
   exit 1
 fi
 
-echo "Installing Tilecast Player for ${KIOSK_USER} from ${SERVER_URL}"
+# Only repair a recognized existing managed Legacy installation. Keep the
+# endpoint, historical release cache and migration path available for recovery.
+if [ ! -f "${KIOSK_HOME}/tilecast/tilecast-player.AppImage" ] && [ ! -f "${KIOSK_HOME}/.config/systemd/user/tilecast-player.service" ]; then
+  echo "Legacy Linux is retired; new installations use Tilecast Edge: https://tilecast.org/edge/install/" >&2
+  exit 1
+fi
+echo "Legacy Linux is retired and receives no new releases. Recovery only; plan migration to Tilecast Edge." >&2
 
-# ---------------------------------------------------------------- AppImage
-
-release_json="$(curl -fsS "${SERVER_URL}/api/v1/install/linux" 2>/dev/null || true)"
+# A service unit alone cannot identify a missing binary or its signer. Never
+# substitute a newer package from another cache/release source. Historical
+# recovery of lost bytes is a separate, operator-verified operation.
+appimage="${KIOSK_HOME}/tilecast/tilecast-player.AppImage"
+if [ -L "${KIOSK_HOME}/tilecast" ] || [ -L "${appimage}" ] || [ ! -f "${appimage}" ] || [ ! -s "${appimage}" ]; then
+  echo "Cannot identify the installed legacy player. Restore the exact package from its original signed distribution; no files were changed." >&2
+  exit 1
+fi
+installed_sha="$(sha256sum <"${appimage}" | cut -d' ' -f1)"
+installed_size="$(wc -c <"${appimage}" | tr -d '[:space:]')"
+release_json="$(curl -fsS "${SERVER_URL}/api/v1/install/linux?sha256=${installed_sha}" 2>/dev/null || true)"
 if [ -z "${release_json}" ]; then
-  cat >&2 <<EOF
-${SERVER_URL} has no cached Linux player release to install.
-
-In Studio, open Settings -> Player releases, then download the newest Linux
-release so this server can serve it. Re-run this installer afterwards.
-EOF
+  echo "No exact verified stable cache match for the installed legacy player. Use its original signed distribution; no files were changed." >&2
   exit 1
 fi
 
@@ -127,38 +137,15 @@ json_field() {
 
 VERSION_NAME="$(json_field versionName)"
 EXPECTED_SHA="$(json_field sha256)"
-if [ -z "${EXPECTED_SHA}" ]; then
-  echo "The server did not report a checksum for the Linux release." >&2
+EXPECTED_SIZE="$(json_field sizeBytes)"
+if [ "${EXPECTED_SHA}" != "${installed_sha}" ] || [ "${EXPECTED_SIZE}" != "${installed_size}" ]; then
+  echo "The verified cache identity does not match the installed legacy player; no files were changed." >&2
   exit 1
 fi
-
-install_dir="${KIOSK_HOME}/tilecast"
-appimage="${install_dir}/tilecast-player.AppImage"
-install -d -o "${KIOSK_USER}" -g "${KIOSK_USER}" -m 0755 "${install_dir}"
-
-download="$(mktemp "${install_dir}/.tilecast-player.XXXXXX")"
-cleanup() {
-  rm -f -- "${download}"
-}
-trap cleanup EXIT
-
-echo "Downloading player ${VERSION_NAME:-release}..."
-curl -fSL --progress-bar -o "${download}" "${SERVER_URL}/api/v1/install/linux/artifact"
-
-actual_sha="$(sha256sum "${download}" | cut -d' ' -f1)"
-if [ "${actual_sha}" != "${EXPECTED_SHA}" ]; then
-  echo "Checksum mismatch: expected ${EXPECTED_SHA}, got ${actual_sha}." >&2
-  exit 1
+echo "Verified existing ${appimage} (${VERSION_NAME:-unknown version}); the binary is not replaced."
+if [ "${CHECK_ONLY}" -eq 1 ]; then
+  exit 0
 fi
-
-# Replace in place. The service's ExecStart path never changes, so an upgrade
-# is a move rather than a reinstall, and the AppImage identity that signed
-# Studio updates depend on is preserved.
-chown "${KIOSK_USER}:${KIOSK_USER}" "${download}"
-chmod 0755 "${download}"
-mv -f "${download}" "${appimage}"
-trap - EXIT
-echo "Installed ${appimage} (${VERSION_NAME:-unknown version})."
 
 # ----------------------------------------------------------------- service
 
@@ -202,7 +189,7 @@ AIRPLAY_RESULT="skipped"
 if [ "${WITH_AIRPLAY}" -eq 1 ]; then
   echo "Provisioning AirPlay support (use --without-airplay to skip)..."
   airplay_script="$(mktemp /tmp/tilecast-airplay.XXXXXX.sh)"
-  if curl -fsS -o "${airplay_script}" "${SERVER_URL}/install-airplay.sh" && bash "${airplay_script}"; then
+  if curl -fsS -o "${airplay_script}" "${SERVER_URL}/install-airplay.sh${INSTALL_NETWORK}" && bash "${airplay_script}"; then
     AIRPLAY_RESULT="installed"
   else
     # An optional capability must never fail the install. The player runs and
@@ -224,7 +211,7 @@ PRESENTATION_NETWORK_RESULT="skipped"
 if [ "${WITH_PRESENTATION_NETWORK}" -eq 1 ]; then
   echo "Provisioning Presentation Network support (use --without-presentation-network to skip)..."
   network_script="$(mktemp /tmp/tilecast-presentation-network.XXXXXX.sh)"
-  if curl -fsS -o "${network_script}" "${SERVER_URL}/install-presentation-network.sh" \
+  if curl -fsS -o "${network_script}" "${SERVER_URL}/install-presentation-network.sh${INSTALL_NETWORK}" \
     && bash "${network_script}" --user "${KIOSK_USER}"; then
     PRESENTATION_NETWORK_RESULT="checked"
   else
@@ -244,12 +231,12 @@ echo "  Server:   ${SERVER_URL}"
 case "${AIRPLAY_RESULT}" in
   installed) echo "  AirPlay:  provisioned" ;;
   skipped) echo "  AirPlay:  skipped (--without-airplay)" ;;
-  failed) echo "  AirPlay:  not provisioned; the player still runs. Re-run: curl -fsSL ${SERVER_URL}/install-airplay.sh | sudo bash" ;;
+  failed) echo "  AirPlay:  not provisioned; the player still runs. Re-run: curl -fsSL ${SERVER_URL}/install-airplay.sh${INSTALL_NETWORK} | sudo bash" ;;
 esac
 case "${PRESENTATION_NETWORK_RESULT}" in
   checked) echo "  Networks: Presentation Network support checked (see the detail above)" ;;
   skipped) echo "  Networks: Presentation Network support skipped (--without-presentation-network)" ;;
-  failed) echo "  Networks: Presentation Network helper not installed; the player still runs. Re-run: curl -fsSL ${SERVER_URL}/install-presentation-network.sh | sudo bash -s -- --user ${KIOSK_USER}" ;;
+  failed) echo "  Networks: Presentation Network helper not installed; the player still runs. Re-run: curl -fsSL ${SERVER_URL}/install-presentation-network.sh${INSTALL_NETWORK} | sudo bash -s -- --user ${KIOSK_USER}" ;;
 esac
 if [ "${SERVICE_READY}" -eq 1 ]; then
   echo

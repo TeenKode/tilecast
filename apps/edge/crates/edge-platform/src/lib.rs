@@ -33,6 +33,7 @@ pub mod clock;
 pub mod disk;
 pub mod display;
 pub mod fs;
+pub mod linux_telemetry;
 pub mod paths;
 pub mod peer;
 pub mod providers;

@@ -1,6 +1,8 @@
 # Tilecast API
 
-The generated [OpenAPI specification](openapi.yaml) is the canonical endpoint schema, composed from `docs/openapi/core.yaml` and extension fragments. This document explains cross-endpoint and operational behavior, not a second source of schema truth.
+The generated [OpenAPI specification](openapi.yaml) is the canonical endpoint schema, composed from `docs/openapi/core.yaml` and extension fragments. This document describes cross-endpoint and operational behavior.
+
+`GET /api/v1/update-deployments/recommendations` returns advisory Stable release recommendations for accessible paired screens.
 
 `POST /api/v1/update-deployments/preview` checks a release and its direct or
 Display Group targets without writing deployment, command, audit, or cache data.
@@ -22,7 +24,7 @@ Playlist items may reference either a ready Asset (`assetId`) or a published Lay
 
 Android reliability exposes `GET /screens/{id}/reliability` for capability-versus-requested-state diagnostics and `PUT /screens/{id}/power-assist` for explicit administrator confirmation of physical sleep, wake, TV, input-selection, and startup test results. Persistent commands add `retry_player_recovery`, `exit_safe_mode`, `power_assist_sleep`, and `power_assist_wake`; all use empty typed payloads and remain Owner/Administrator-only.
 
-Installable built-in plugins are listed at `GET /plugins`, with installation and status plus `unsupportedInstallations` for old rows. The normalized plugin store at `GET /plugin-store` presents the same plugins as entries with provenance, with one entry at `GET /plugin-store/{packageId}`. Custom repositories join the store as entries with source kind `custom` once added. Owner or Administrator with CSRF resolves a public GitHub repository to an install review with `POST /plugin-store/resolve-github`, installs a marketplace or custom entry with `POST /plugin-store/{packageId}/install`, and manages installations at `GET /packages`, `GET /packages/{packageId}`, `POST /packages/{packageId}/update-check`, `POST /packages/{packageId}/update`, `POST /packages/{packageId}/rollback`, `POST /packages/{packageId}/studio/bridge`, and `DELETE /packages/{packageId}`. Any signed-in account reads the Studio interface frame at `GET /packages/{packageId}/studio/frame` and the background jobs at `GET /packages/{packageId}/jobs`. Update, rollback, and removal are refused with `package_in_use` (409) while content still uses a contribution the operation would drop. This release offers Countdown Bar, Emergency Alerts, and Forms. See [Extension packages](packages.md) for resolution, provenance, and lifecycle rules. Owner or Administrator with CSRF can install a supported plugin with `POST /plugins/{pluginId}/install` and remove an installation with `DELETE /plugins/{pluginId}/installation`. Removing a row never deletes plugin data. The retired `brand_bug` and `noise_meter` rows are marked `retired: true`, remain inert, and can be removed; unknown rows from newer releases remain distinguishable. Countdown Bar instances are managed below `/plugins/countdown-bar/instances`; Forms retain their form and record endpoints below `/forms` and `/data-sources/{id}`. The Dependency Explorer is a Studio system tool at `GET /plugins/dependency-graph`. Old Players may send a `noiseMeter` object on `POST /player/heartbeat`; the server accepts and ignores it without storing history or updating status. See [Installable built-in plugins](plugins.md) for the current contract.
+Installable built-in plugins are listed at `GET /plugins`, with installation and status plus `unsupportedInstallations` for old rows. The normalized plugin store at `GET /plugin-store` presents the same plugins as entries with provenance, with one entry at `GET /plugin-store/{packageId}`. Custom repositories join the store as entries with source kind `custom` once added. Owner or Administrator with CSRF resolves a public GitHub repository to an install review with `POST /plugin-store/resolve-github`, installs a marketplace or custom entry with `POST /plugin-store/{packageId}/install`, and manages installations at `GET /packages`, `GET /packages/{packageId}`, `POST /packages/{packageId}/update-check`, `POST /packages/{packageId}/update`, `POST /packages/{packageId}/rollback`, `POST /packages/{packageId}/studio/bridge`, and `DELETE /packages/{packageId}`. Any signed-in account reads the Studio interface frame at `GET /packages/{packageId}/studio/frame` and the background jobs at `GET /packages/{packageId}/jobs`. Update, rollback, and removal are refused with `package_in_use` (409) while content still uses a contribution the operation would drop. This release offers Countdown Bar, Emergency Alerts, Forms, Room Sign, and Square Menu Board. See [Extension packages](packages.md) for resolution, provenance, and lifecycle rules. Owner or Administrator with CSRF can install a supported plugin with `POST /plugins/{pluginId}/install` and remove an installation with `DELETE /plugins/{pluginId}/installation`. Removing a row never deletes plugin data. The retired `brand_bug` and `noise_meter` rows are marked `retired: true`, remain inert, and can be removed; unknown rows from newer releases remain distinguishable. Countdown Bar instances are managed below `/plugins/countdown-bar/instances`, Room Sign rooms below `/plugins/room-sign/rooms`, and Square Menu Board menus below `/plugins/menu-board/menus`. The host generates these routes for a Plugin Manifest API 3 plugin, and an update must send `expectedRevision` (see [Plugin Manifest API 3](plugin-api-v3.md)); Forms retain their form and record endpoints below `/forms` and `/data-sources/{id}`. A Plugin Manifest API 3 plugin that declares connections has connection records at `GET`/`POST /plugins/{pluginId}/connections` and `GET`/`PUT`/`DELETE /plugins/{pluginId}/connections/{connectionId}`. The network consents change only through `PUT /plugins/{pluginId}/connections/{connectionId}/consents`. Reading needs `plugins.use`; every change needs `plugins.manage` with CSRF. An update needs `expectedRevision`, a changed origin clears the consents, and a referenced connection answers `409 plugin_connection_in_use`. An `oauth2` connection also takes `clientId` and a write-only `clientSecret`, and has `POST .../oauth/start`, `POST .../oauth/complete` (Studio session and CSRF only), and `POST .../oauth/disconnect`. The provider redirects to `GET /plugins/{pluginId}/connections/{connectionId}/callback`, which needs no credential, changes nothing, and redirects to the connection's fixed Studio page with the answer in the URL fragment. A connected record answers `409 plugin_connection_connected` to a delete. A plugin that declares feeds has `GET /plugins/{pluginId}/feeds`, `GET /plugins/{pluginId}/feeds/{datasetId}/records` (both `plugins.use`), and `PUT /plugins/{pluginId}/feeds/{datasetId}/overrides` (`plugins.manage` with CSRF). See [Plugin feeds](plugin-feeds.md). Tilecast is the OAuth client of the provider here; this is separate from the first-party OAuth server below. See [Plugin connections](plugin-connections.md). A version 5 extension package has organization settings at `GET /packages/{packageId}/settings/organization` (`plugins.use`) and `PUT /packages/{packageId}/settings/organization` (`plugins.manage` with CSRF and `expectedRevision`), and its connection records at `/plugins/{packageId}/connections` with the routes above. A package connection has fixed origins, so it has no consents and no OAuth routes. Removal of the package deletes its settings, secrets, and connection records. See [Extension packages](packages.md#settings-and-connections). The Dependency Explorer is a Studio system tool at `GET /plugins/dependency-graph`. Old Players may send a `noiseMeter` object on `POST /player/heartbeat`; the server accepts and ignores it without storing history or updating status. See [Installable built-in plugins](plugins.md) for the current contract.
 
 ## Playback Plan
 
@@ -39,12 +41,17 @@ capability assessment. These reports do not prove actual playback. See
 
 ## Browser Player authentication
 
-Browser Player is implemented as an experimental host, not generally qualified for production deployment. See [Browser Player](browser-player.md) for the implemented behavior and remaining qualification gates.
+Browser Player is available by default. See [Browser Player](browser-player.md) for its host contract, features and remaining validation coverage.
 The `/api/v1/player/browser/` endpoints provide recovery, enrollment,
 single-use key challenges, session renewal, session metadata, and current Server selection.
 They require same-origin HTTPS requests.
 The session cookie is independent from Studio authentication.
 Shared Player endpoints accept this cookie only for the Browser Player route allowlist.
+`GET /api/v1/player/browser/selection` can return `current.upcoming` for the
+bound Screen. Each interval contains the Server decision for its start time.
+The synchronization record identifies the manifest version for all intervals.
+The optional `playbackAnchor` is the original start of the selected
+schedule occurrence, takeover or Quick Present session.
 Native platform administration and update endpoints do not accept it.
 See [Browser Player architecture](browser-player.md) and the OpenAPI contract.
 
@@ -64,6 +71,7 @@ Revoking the Screen also disables recovery and revokes its bindings.
 - `GET /readyz` — readiness; returns 503 when PostgreSQL, writable media storage, FFmpeg, or FFprobe is unavailable.
 - `GET /api/v1/system/health` — versioned liveness response.
 - `GET /api/v1/system/identity` — public, safe installation bootstrap identity.
+- `GET /api/v1/system/mosaic`, `GET /api/v1/system/mosaic/preview`, `PUT /api/v1/system/mosaic/preferences`, `POST /api/v1/system/mosaic/prompt`, `POST /api/v1/system/mosaic/report`, `POST /api/v1/system/mosaic/deletion` — Mosaic consent, report preview, manual report and deletion. They need `system.manage`. See [Mosaic](mosaic.md).
 
 ## Linux provisioning
 
@@ -71,11 +79,11 @@ Provisioning routes are public because a new player has no credential until it
 pairs. They are rate-limited and expose only embedded installer assets or
 verified artifacts selected by the operator.
 
-- `GET /install.sh` — Tilecast Linux Player installer with this server's public URL embedded.
+- `GET /install.sh` — Retired Legacy Linux recovery script with this server's public URL embedded by default. It refuses fresh installations and account creation. Use `?network=local` to embed the configured local Player origin; `?network=public` explicitly selects the default.
 - `GET /install-airplay.sh` — AirPlay support installer with this server's public URL embedded.
 - `GET /install/tilecast-player.service` — managed Linux user-service template.
-- `GET /api/v1/install/linux` — metadata and SHA-256 for the latest stable, verified, cached Linux Player release.
-- `GET|HEAD /api/v1/install/linux/artifact` — that verified AppImage.
+- `GET /api/v1/install/linux?sha256=<verified-sha256>` returns metadata for those exact stable, verified, cached Legacy Linux bytes. Without a digest, discovery succeeds only for a single distinct cached identity; multiple identities return `409`.
+- `GET|HEAD /api/v1/install/linux/artifact?sha256=<verified-sha256>` requires the intended distribution’s verified 64-character lowercase hexadecimal digest, even when only one release is cached. Use the pinned `artifactUrl` from matching metadata. An unpinned artifact request returns `400`, not a substitute package.
 - `GET|HEAD /api/v1/install/airplay/uxplay` — embedded UxPlay 1.73.6 source archive.
 - `GET /api/v1/install/airplay/uxplay.sha256` — pinned SHA-256 for that archive.
 - `GET /install-presentation-network.sh` — Linux installer for the root-owned
@@ -88,6 +96,15 @@ verified artifacts selected by the operator.
 The AirPlay installer verifies the published checksum against its own pinned
 value before downloading and again against the archive bytes before building.
 It does not direct the signage player to GitHub or any other source-code host.
+
+## Studio player setup
+
+These authenticated, read-only endpoints are rate-limited and require the `screen.pair` capability and read scope.
+
+- `GET /api/v1/install/options` — canonical server URL and the latest available cached, verified Stable Android and Windows releases per family and architecture (requires `screen.pair`).
+- `GET /api/v1/install/native/{id}` — download an exact cached, verified Stable Android or Windows release by ID (requires `screen.pair`; no public access).
+- `POST /api/v1/install/prepare` — cache the newest Stable Android, Windows or Edge release for one device so setup can offer it; reads the provider release list first when none is listed (requires `player.releases` and CSRF). See [Setup downloads](player-updates.md#setup-downloads).
+- `GET /api/v1/install/prepare` — the same state without starting a download (requires `screen.pair`).
 
 ## Presentation Networks
 
@@ -139,8 +156,9 @@ key and recovery implications.
 
 ## Authentication
 
-- `GET /api/v1/auth/status` — returns `setupRequired`, `authenticated`, `passkeysAvailable`, `passkeysUnavailableReason`, and, for a valid session, the user, CSRF token, `authMethod`, and `mfaEnrollmentRequired`.
-- `POST /api/v1/auth/setup` — creates the single organization and first owner. Available exactly once.
+- `GET /api/v1/auth/status` — returns `setupRequired`, `setupCodeRequired` (only while setup is required on an installation with a setup code), `authenticated`, `passkeysAvailable`, `passkeysUnavailableReason`, and, for a valid session, the user, CSRF token, `authMethod`, and `mfaEnrollmentRequired`. A signed-out response after setup also returns `loginBackground`: `default` when the built-in sign-in artwork applies, or `custom` when an administrator chose an image. The sign-in page uses it to decide whether to request `GET /api/v1/auth/background`.
+- `POST /api/v1/auth/setup/code` — checks the setup code without consuming it or creating an account. It shares the setup code and authentication rate limits. Container installations return `setup_code_not_used`.
+- `POST /api/v1/auth/setup` — creates the single organization and first owner. After setup is complete, the endpoint returns `409 setup_complete`. While setup is open and `TILECAST_SETUP_CODE_FILE` is set (Tilecast Managed), the body must carry `setupCode`. A missing, wrong, or expired code returns `403` (`setup_code_required`, `setup_code_invalid`, `setup_code_expired`). Ten wrong codes in 15 minutes return `429 setup_code_locked`. The optional `timezone` is a canonical IANA timezone that becomes `organization.timezone` and the schedule default. An invalid value returns `422 validation_failed`. When it is omitted, the organization starts with UTC.
 - `POST /api/v1/auth/login` — verifies a password. Creates a session, or returns a multi-factor challenge.
 - `POST /api/v1/auth/logout` — revokes the current session. Requires the session cookie and `X-CSRF-Token` header.
 
@@ -208,15 +226,15 @@ When `security.mfa_required_scope` covers a user's role and that user has no fac
 
 ### Managing your own factors
 
-These endpoints require the session cookie, and mutations require `X-CSRF-Token`. Removing a factor and generating recovery codes additionally require the account password in the body, so a borrowed session cannot weaken sign-in security on its own.
+These endpoints require the session cookie, and mutations require `X-CSRF-Token`. Adding a factor, removing a factor, and generating recovery codes additionally require the account password in the body, so a borrowed session cannot change sign-in security on its own. A borrowed session that could add a factor could use it to sign in again after the session is revoked.
 
 - `GET /api/v1/me/security` — enrollment state, passkey list, remaining recovery codes, passkey availability, and the `relyingPartyId` and `userHandle` the browser needs to report accepted credentials back to the user's passkey provider.
 - `POST /api/v1/me/security/totp` — returns a provisioning URI and typed secret for a new, unconfirmed authenticator.
-- `POST /api/v1/me/security/totp/confirm` — activates it with `{ "code": "123456" }`.
+- `POST /api/v1/me/security/totp/confirm` — activates it with `{ "code": "123456", "password": "…" }`.
 - `POST /api/v1/me/security/totp/remove` — requires `{ "password": "…" }`.
 - `POST /api/v1/me/security/recovery-codes` — replaces every unused code and returns the ten new ones exactly once.
-- `POST /api/v1/me/security/passkeys/options` — begins WebAuthn registration.
-- `POST /api/v1/me/security/passkeys` — posts the raw credential with `X-MFA-Challenge`. The passkey is named from the authenticator's AAGUID; no name is accepted.
+- `POST /api/v1/me/security/passkeys/options` — requires `{ "password": "…" }` and begins WebAuthn registration.
+- `POST /api/v1/me/security/passkeys` — posts the raw credential with `X-MFA-Challenge`. Only the challenge token from the options request is accepted, so this step does not ask for the password again. The passkey is named from the authenticator's AAGUID; no name is accepted.
 - `PATCH /api/v1/me/security/passkeys/{id}` — renames a passkey.
 - `POST /api/v1/me/security/passkeys/{id}/remove` — requires `{ "password": "…" }`.
 - `GET /api/v1/me/security/grants` — lists this account's OAuth authorization grants newest first, revoked included.
@@ -226,14 +244,15 @@ These endpoints require the session cookie, and mutations require `X-CSRF-Token`
 
 ### First-party OAuth clients
 
-The installation acts as its own authorization server for first-party clients. It uses authorization codes with PKCE S256 and approval in Studio at `/oauth/approve`. The CLI and MCP use loopback redirects. The iOS app uses the fixed `tilecast-ios://oauth/callback` redirect. There is no client registration UI. The client IDs `tilecast-cli`, `tilecast-mcp`, and `tilecast-ios` are constants in code, not database rows. Personal access tokens use the generic grant table without an OAuth client.
+The installation acts as its own authorization server for first-party clients. It uses authorization codes with PKCE S256 and approval in Studio at `/oauth/approve`. The CLI and MCP use loopback redirects. The iOS app uses the fixed `tilecast-ios://oauth/callback` redirect. There is no client registration UI. The client IDs `tilecast-cli`, `tilecast-mcp`, `tilecast-ios`, and `tilecast-watchos` are constants in code, not database rows. `tilecast-watchos` has no browser authorization: the iPhone app delegates it. Personal access tokens use the generic grant table without an OAuth client.
 
 - `GET /api/v1/oauth/authorize` — enrolled session. Describes the request (client, scopes, redirect) for the approval screen. Stores nothing.
 - `POST /api/v1/oauth/approve` — enrolled session plus CSRF. Records the grant and returns the validated redirect carrying the single-use, ten-minute code, the state, and `iss` (RFC 9207): the approval page's origin from the browser's `Origin` header. A `tilecast-ios` approval without a usable `Origin` is refused with `invalid_request` instead of returning a redirect without `iss`.
 - `POST /api/v1/oauth/deny` — answers the client with `access_denied` and records nothing. A `tilecast-ios` denial without a usable `Origin` is refused the same way.
-- `POST /api/v1/oauth/token` — public and rate-limited. Exchanges a code with its verifier, or rotates a refresh token. Access tokens live fifteen minutes; refresh tokens live thirty days and rotate on every use. Reusing a rotated refresh token revokes the whole grant.
-- `POST /api/v1/oauth/ios-session` — public and rate-limited. The Tilecast for iOS bootstrap. `authorization_code` exchanges an iOS code with its verifier, sets a normal Studio cookie, and returns the grant's native credential in an optional `credential` object. `refresh_token` rotates a `tilecast-ios` refresh token, and sets a new Studio cookie only with `studio_session: true`. When the session cannot start during a refresh, the rotated credential is still returned with `authenticated: false` and no cookie. A refresh token of another client is refused before it is consumed. The Studio session belongs to the grant: revoking the grant ends the session, and signing the session out revokes the grant. The `tilecast-ios` client cannot use the general token endpoint for codes or refresh tokens.
+- `POST /api/v1/oauth/token` — public and rate-limited. Exchanges a code with its verifier, or rotates a refresh token. The first exchange that finds the code uses it, also when the exchange fails for another client, redirect, or verifier. Access tokens live fifteen minutes; refresh tokens live thirty days and rotate on every use. Reusing a rotated refresh token revokes the whole grant.
+- `POST /api/v1/oauth/ios-session` — public and rate-limited. The Tilecast for iOS bootstrap. `authorization_code` exchanges an iOS code with its verifier, sets a normal Studio cookie, and returns the grant's native credential in an optional `credential` object. `refresh_token` rotates a `tilecast-ios` refresh token, and sets a new Studio cookie only with `studio_session: true`. When the session cannot start during a refresh, the rotated credential is still returned with `authenticated: false` and no cookie. A Studio session passes every scope check, so the grant must hold the `read`, `write`, and `admin` scopes. A narrower code is refused with `invalid_scope` and its grant is revoked. A narrower refresh returns the rotated credential with `authenticated: false`. A refresh token of another client is refused before it is consumed. The Studio session belongs to the grant: revoking the grant ends the session, and signing the session out revokes the grant. The `tilecast-ios` client cannot use the general token endpoint for codes or refresh tokens.
 - `POST /api/v1/oauth/revoke` — public and rate-limited. Revokes the grant behind the presented credential.
+- `POST /api/v1/oauth/watch-delegations` — rate-limited. It requires the bearer credential of a live `tilecast-ios` grant and `read` scope. A Studio session and every other client are refused with `403 ios_credential_required`. The body carries the PKCE S256 `codeChallenge` that the Apple Watch made. The Server creates a `tilecast-watchos` grant as a child of the presenting grant, with at most `read` and `write` scope, and returns a single-use code that expires after five minutes. The Watch redeems the code at `POST /api/v1/oauth/token` with `client_id` `tilecast-watchos`, `redirect_uri` `urn:tilecast:watch-delegation`, and its verifier, and then rotates its own refresh token at the same endpoint. A new delegation revokes the earlier Watch grants of the same parent. A database trigger revokes every child grant when its parent is revoked, on every revocation path: sign-out, account security, refresh token reuse, a password change, and deactivation.
 
 Scopes are `read`, `write`, and `admin`. Grants always intersect the user's current role and screen access at use time, so disabling an account or narrowing its access takes effect immediately.
 
@@ -249,9 +268,13 @@ CSRF depends on the credential type. Cookie-backed browser requests require `X-C
 
 Audit rows follow the grant, never the ambient cookie. OAuth calls from the CLI carry the `cli` surface. MCP calls carry `mcp`, including when the MCP process uses a stored CLI OAuth grant and sends its fixed `tilecast-mcp` agent. This caller label is audit metadata only; the grant still controls authorization. Personal access tokens, usable by any API client, carry the `api` surface with the token name.
 
+### Native operational status
+
+Native clients read the fleet through `GET /api/v1/operations/fleet`, `GET /api/v1/operations/screens`, `GET /api/v1/operations/screens/{id}`, `GET /api/v1/operations/content`, `GET /api/v1/operations/activity`, `GET /api/v1/operations/groups/{id}`, `POST /api/v1/operations/groups/{id}/commands`, and `GET /api/v1/operations/deployments/{id}`. The Apple Watch app, its widgets, and Player update Live Activities use them with a bearer credential. The responses use open schemas and come from the same authorities as Studio. See [Operational status for native clients](operations-status.md).
+
 ### Administrative reset
 
-- `POST /api/v1/users/{id}/security/reset` — Owner/Administrator only, with the same role rules as editing that user. Clears the authenticator, every passkey, and all recovery codes, revokes the account's sessions, and writes an `auth.mfa.reset` audit entry.
+- `POST /api/v1/users/{id}/security/reset` — Owner/Administrator only, with the same role and access rules as editing that user. Clears the authenticator, every passkey, and all recovery codes, revokes the account's sessions, and writes an `auth.mfa.reset` audit entry. The caller's own account returns `403 cannot_reset_own_security`, because removing your own factors requires your password.
 - `DELETE /api/v1/users/{id}` deactivates an account and revokes its sessions. `DELETE /api/v1/users/{id}/permanent` permanently removes an already-inactive account, its account-owned preferences and credentials, and clears its attribution from retained records. Both operations use the normal user-management role hierarchy, require CSRF, forbid deleting the current account, and write audit entries.
 
 Passkeys require a secure browser context and a registrable domain. On a plain-HTTP LAN installation the ceremonies are refused with `409 passkeys_unavailable` and the reason is reported through `passkeysUnavailableReason` so Studio can hide the affordance. Authenticator apps and recovery codes work on every installation. See [multi-factor-authentication.md](multi-factor-authentication.md).
@@ -304,7 +327,7 @@ All routes below require a dashboard session. Each route needs a `media.*` capab
 - `PATCH /api/v1/uploads/{id}` accepts `application/offset+octet-stream` and requires the exact `Upload-Offset`. A mismatch returns `409 upload_offset_mismatch` without moving the accepted offset.
 - `POST /api/v1/uploads/{id}/complete` validates size, synchronizes the file, hashes it, detects its actual type, atomically promotes it, creates the asset and original variant, and queues inspection. Repeating completion after success returns the same asset.
 - `DELETE /api/v1/uploads/{id}` cancels an unfinished upload and removes temporary bytes. The account that started the upload may cancel it after its access is revoked.
-- `GET /api/v1/assets` is paginated and supports `search`, `type`, `status`, `folderId`, `collectionId`, `tagId`, `sort`, `page`, and `pageSize` (maximum 100). Active content is returned by default; `archived=true` returns manually archived content plus content whose `expiresAt` has elapsed. This time-based transition is computed against the database clock, so it needs no cleanup job or browser session.
+- `GET /api/v1/assets` is paginated and supports `search`, `type` (one asset type, or `media` for images and videos together), `status`, `folderId`, `collectionId`, `tagId`, `sort`, `page`, and `pageSize` (maximum 100). Active content is returned by default; `archived=true` returns manually archived content plus content whose `expiresAt` has elapsed. This time-based transition is computed against the database clock, so it needs no cleanup job or browser session.
 - `POST /api/v1/assets/archive` moves 1–100 unused assets out of the active library without deleting their files or folder, collection, and tag organization. The transaction is rejected if any selected asset is missing or still used by a playlist, Layout, Widget, or shared setting.
 - `POST /api/v1/assets/restore` returns 1–100 archived or expired assets to the active library while preserving organization. Restoring expired content clears its elapsed `expiresAt`; restoring manually archived content preserves a future expiration.
 - `GET` and `PATCH /api/v1/assets/{id}` read or edit an active asset. `DELETE /api/v1/assets/{id}` permanently soft-deletes an active or archived asset and queues file cleanup; Studio presents this operation only from Archive.
@@ -330,7 +353,9 @@ Responses include a hash-derived ETag, correct MIME type and length, and `Accept
 
 `GET` and `HEAD /api/v1/player/packages/{packageId}/widgets/{widgetId}/frame` use the same device authentication and serve the deterministic sandbox frame assembled over that verified bundle: the exact bytes, SHA-256, and size the v19 manifest claim names. The response carries the Player frame `sandbox` Content-Security-Policy. Unknown packages, unknown Widgets, missing bundles, and malformed IDs share the same 404 `package_widget_unavailable`.
 
-`GET /api/v1/packages/{packageId}/widgets/{widgetId}/frame` serves the same contribution as a sandboxed frame document for Studio previews: the generated bootstrap with the verified bundle interpolated. Any signed-in account may read it. The response carries a `sandbox` Content-Security-Policy without `allow-same-origin`, so the document runs at an opaque origin even when opened top-level, and `X-Frame-Options: SAMEORIGIN` permits the Studio iframe. Unknown packages, unknown Widgets, missing bundles, and malformed IDs share the same 404 `package_widget_unavailable`. See [Widget sandbox spike](widget-sandbox-spike.md) for the isolation design and measurements.
+`GET /api/v1/packages/{packageId}/widgets/{widgetId}/preview` serves the gallery image of the contribution as `image/webp` for the Widget Explorer. It needs the same capabilities as the frame. The response is immutable: the catalog URL carries the image hash. Unknown packages, unknown Widgets, missing images, and malformed IDs share the same 404 `package_widget_unavailable`.
+
+`GET /api/v1/packages/{packageId}/widgets/{widgetId}/frame` serves the same contribution as a sandboxed frame document for Studio previews: the generated bootstrap with the verified bundle interpolated. It needs `widgets.read`, `playlists.read`, or `layouts.read`. The response carries a `sandbox` Content-Security-Policy without `allow-same-origin`, so the document runs at an opaque origin even when opened top-level, and `X-Frame-Options: SAMEORIGIN` permits the Studio iframe. The policy allows only `data:` and `blob:` image, media, and font sources. Studio reads each granted preview media URL itself and sends the bytes to the frame, so the frame makes no request. Unknown packages, unknown Widgets, missing bundles, and malformed IDs share the same 404 `package_widget_unavailable`. See [Widget sandbox spike](records/widget-sandbox-spike.md) for the isolation design and measurements.
 
 `GET /api/v1/packages/{packageId}/studio/frame` serves the Studio interface entry page of an installed version 2 package with the same opaque-origin sandbox policy. `POST /api/v1/packages/{packageId}/studio/bridge` relays one Studio interface call into the package guest with the dashboard session and CSRF token the frame cannot hold; Owner or Administrator only. The request carries base64 input, and a successful invocation answers 200 with the guest status code and base64 output. `GET /api/v1/packages/{packageId}/jobs` reports the declared background jobs with the scheduler cursor. See [Extension packages](packages.md) for the runtime contract.
 
@@ -348,7 +373,7 @@ Assignment validation uses the published tag rule and its matching media. Retain
 
 Tilecast Studio can open a playlist preview in a separate authenticated browser window. The preview follows the saved item order, durations, fit, transitions, video trim points, audio settings, and looping behavior without assigning the playlist to a screen. An image, Widget, or Layout starts its duration when Studio reports it ready. A video advances at its end or at its configured trim point. Images and videos use their playable variants; Widget and Layout items use their generated Studio preview image when available. Migrated Widget items render their real Web Component through the shared Studio preview surface, with Widget ready/empty/error lifecycle driving item readiness; a Widget whose required Data Source fails to load reports an item error instead of going ready. This browser preview is an authoring aid and does not replace validation on an Android TV or Fire TV device.
 
-Direct assignment routes remain `/api/v1/screens/{id}/playlist-assignment` for compatibility; only Owner and Administrator may mutate them. A `PUT` body contains exactly one of `playlistId` or `layoutId`, and a Layout must have a published revision. For a sync-group member the route updates the group-owned presentation and revises every member manifest. Sync groups use the same exclusive body on `/api/v1/screen-groups/{id}/playlist-assignment`. Existing playlist assignments remain intact after migration.
+Direct assignment routes remain `/api/v1/screens/{id}/playlist-assignment` for compatibility; only Owner and Administrator may mutate them. A `PUT` body contains exactly one of `playlistId` or `layoutId`, and a Layout must have a published revision. For a sync-group member the route updates the group-owned presentation and revises every member manifest. `GET` returns `scope`, and `PUT` and `DELETE` accept the `expectedScope` query parameter, which makes the Server answer `409` with `assignment_scope_changed` when the reached screens changed. See [Native screen management](native-screen-management.md#default-content-scope-guard). Sync groups use the same exclusive body on `/api/v1/screen-groups/{id}/playlist-assignment`. Existing playlist assignments remain intact after migration.
 
 `GET /api/v1/player/manifest` requires an active device credential, supports stable ETags and 304, and returns manifest v11 with a root playlist or Layout presentation. Layout projection contains the immutable published document plus only its required Widgets, playlist zones, Data Sources (bounded cached datasets), and verified media variants. Span screens receive schema 15 with a logical `canvas` and per-screen `viewport`; video variants are server-prepared panel outputs and are not exposed until ready. Reads never advance the manifest version. Any transitive mutation of a referenced playlist, nested playlist, Layout, asset variant, Widget, Website fallback, Data Source, schedule, takeover, Presentation Override, plugin, branding asset, or effective player policy advances the screen manifest version, so a conditional request cannot retain a stale response.
 
@@ -372,7 +397,7 @@ Weekly weekdays are integers `0` (Sunday) through `6` (Saturday). Times are `HH:
 
 `GET /api/v1/presentation-overrides` lists active temporary **Show now** sessions. `POST /api/v1/presentation-overrides` accepts a `targetType` of `screen` or `group`, a ready `contentType` of `playlist`, `layout`, or `asset`, the corresponding IDs, a `durationMinutes` of `5`, `15`, `30`, `60`, or `0` for until stopped, `afterAction: "resume"`, and an explicit `wakeDisplay` boolean. `POST /api/v1/presentation-overrides/{id}/stop` ends a session. Owner and Administrator mutations require CSRF and use the same screen/Display Group authorization as assignment changes.
 
-Quick Present is below Emergency Takeovers and external presentation, including the existing AirPlay runtime, and above normal schedules. An active AirPlay destination returns `409 presentation_conflict`; it is never silently interrupted. Quick Present uses the same nested readiness validator as assignment, schedules, takeovers, and manifest generation, and cannot succeed when the Player cannot produce a valid manifest. Expiration advances the affected manifests and causes Players to reevaluate current state rather than restore a saved playback snapshot. See [Quick Present](quick-present.md).
+Quick Present is below Emergency Takeovers and external presentation, including the existing AirPlay runtime, and above normal schedules. An active AirPlay destination returns `409 presentation_conflict`; it is never silently interrupted. Quick Present uses the same nested readiness validator as assignment, schedules, takeovers, and manifest generation, and cannot succeed when the Player cannot produce a valid manifest. It also checks each destination screen's Player capabilities with the assignment check. Expiration advances the affected manifests and causes Players to reevaluate current state rather than restore a saved playback snapshot. See [Quick Present](quick-present.md).
 
 ## Display Control
 
@@ -398,7 +423,7 @@ Website data clearing is the typed `clear_website_data` persistent player comman
 
 Tilecast separates renderable **Widgets** from non-visual **Data Sources**. See [widgets-and-layouts.md](widgets-and-layouts.md) for the full model.
 
-`POST /api/v1/widgets` creates a reusable Widget from the release-owned definition catalog or a retained trusted legacy provider. Data-driven Widgets reference compatible Data Sources by ID; the server validates source existence, output kind, required fields and types, bounds, enums, colors, URLs, and media references.
+`POST /api/v1/widgets` creates a reusable Widget from the release-owned definition catalog or a retained trusted legacy provider. The optional `folderId` sets the destination. A restricted account must specify a writable folder (`422 widget_folder_required` if omitted, `404 content_folder_not_found` if inaccessible). The Server checks the destination in the creation transaction. Data-driven Widgets reference compatible Data Sources by ID; the server validates source existence, output kind, required fields and types, bounds, enums, colors, URLs, and media references.
 
 Catalog entries with `kind: app` may provision one hidden managed Data Source together with the Widget. Responses expose `authorConfiguration` and `managedDataSourceId`; the normal `configuration` is the compiled server-side form used for dependency and manifest projection. App creation, editing, and duplication manage the source transactionally. Deleting an App deletes an unshared managed source or promotes a source with another consumer to an ordinary shared Data Source. Managed sources are omitted from the normal Data Source gallery but retain refresh diagnostics, usage tracking, manifest dependencies, and database backup behavior.
 
@@ -408,13 +433,13 @@ Studio renders a hidden canonical 16:9 surface when a native Widget is saved, so
 
 Layout cards follow the same frozen-render contract instead of rebuilding a simplified live SVG. After a draft save, Studio waits for embedded V2 Widgets to reach a settled lifecycle state (ready, intentional empty, or an explicitly handled failure) and then captures the real Layout editor canvas as an aspect-preserving JPEG with a maximum side of 960 pixels; a Widget failure or timeout skips the capture instead of storing a half-rendered thumbnail. Studio uploads the image through CSRF-protected `PUT /api/v1/layouts/{id}/preview-image?draftRevision={revision}`; the revision precondition prevents an older asynchronous capture from replacing a newer draft's image. The upload persists capture generation 1 atomically with the image. Authenticated `GET` on the same path serves the image with private revalidation. Saving a changed draft clears the prior image before the replacement is stored, and the Layouts page shows an explicit unavailable state when no valid snapshot exists. A change to referenced Media, Widget, Playlist, or Data Source content also clears the image in the same transaction as manifest invalidation; the next editor visit captures a replacement without changing either Layout revision. Layout list and detail responses include `hasUnpublishedChanges`, which compares the current draft document with the currently published document; clients must use it instead of comparing the independent draft and published revision counters. They also include `previewCaptureVersion`, so Studio regenerates thumbnails stored by an older pipeline when the editor opens the Layout. Upgrading clears thumbnails stored before the settled-capture pipeline, so the first editor visit after the upgrade stores a fresh one. Layout names and descriptions remain independently editable through `PATCH /api/v1/layouts/{id}` and do not invalidate an otherwise-current render.
 
-`GET /api/v1/content-definitions` returns the Server-owned catalog used by Studio to build galleries, categories, defaults, forms, compatibility filters, field selectors, and validation guidance. Definitions are embedded in Tilecast releases; this endpoint does not accept uploads or third-party code. A Widget definition may include `authoring.preview.time`, a Studio authoring capability that never changes validation or playback. A configuration field may use the `string_list` control, an array of strings bounded by `maximumItems`. [Widget authoring](widget-authoring.md) defines both. `GET /api/v1/provider-catalog` remains as a compatibility endpoint.
+`GET /api/v1/content-definitions` returns the Server-owned catalog used by Studio to build galleries, categories, defaults, forms, compatibility filters, field selectors, and validation guidance. Definitions are embedded in Tilecast releases; this endpoint does not accept uploads or third-party code. A Widget definition may include `authoring.preview.time`, a Studio authoring capability that never changes validation or playback. A configuration field may use the `string_list` control, an array of strings bounded by `maximumItems`. A Widget definition from an installed package may include `galleryPreview` (`url`, `width`, `height`), which the Server sets from the image in the package. [Widget authoring](widget-authoring.md) defines the first two, and [Packages](packages.md#widget-gallery-images) defines the third. `GET /api/v1/provider-catalog` remains as a compatibility endpoint.
 
 `GET /api/v1/data-sources` includes the established providers plus the release-defined School Status manual object Source. School Status emits Data Document v1 object fields `status`, `message`, `severity`, `effectiveAt`, `expiresAt`, and `updatedAt`. Player manifests never contain fetch URLs, uploaded CSV bytes, coordinates, contacts, source credentials, or upstream request details.
 
 `POST /api/v1/data-sources/{provider}/preview` performs a bounded real fetch and returns sanitized prepared data plus diagnostics before save. Structured previews include `fieldSchema`, the typed fields exposed by the Source, so Studio can produce the same typed Data Document that playback receives. JSON mappings use only RFC 6901 JSON Pointer; CSV uses exact header names. An optional `previewDate` evaluates date selection and other time-dependent projections without changing saved data. Saved-source previews accept the same date. `GET /api/v1/data-sources/{id}/diagnostics` returns bounded refresh and cache diagnostics without raw payloads.
 
-`POST /api/v1/data-sources/{provider}/inspect` (`rss`, `atom`, `json`, `csv`) reads the connected data under the same fetch policy and reports what it contains: the detected fields (CSV header names or JSON Pointer paths) with up to three short sample values each, the detected CSV delimiter, a suggested mapping derived from field names, and which record fields the Source can actually fill. It intentionally does not require a valid mapping, because it exists to produce one — Studio offers detected fields rather than asking an author to recall column names, and hides display toggles for fields the connection cannot supply. Samples pass through the same sanitizer as records, and no raw payload is returned. `GET /api/v1/data-sources/{id}/inspect` does the same for a saved Source using its stored configuration, because an uploaded CSV's bytes stay on the server and are stripped from detail responses.
+`POST /api/v1/data-sources/{provider}/inspect` (`rss`, `atom`, `json`, `csv`) reads the connected data under the same fetch policy and reports what it contains: the detected fields (CSV header names or JSON Pointer paths) with up to three short sample values each, the detected CSV delimiter, a suggested mapping derived from field names, and which record fields the Source can actually fill. The endpoint does not require a valid mapping. Studio offers detected fields and hides display toggles for fields the connection cannot supply. Samples pass through the same sanitizer as records, and no raw payload is returned. `GET /api/v1/data-sources/{id}/inspect` does the same for a saved Source using its stored configuration, because an uploaded CSV's bytes stay on the server and are stripped from detail responses.
 
 Manifest v11 and v12 remain accepted for staged upgrades. Compatible Players receive manifest v13, where provider-neutral typed documents may contain multiple named datasets and Widget presentations dispatch by kind and required capabilities rather than provider name. Date-only records remain calendar dates and timestamps remain RFC 3339.
 
@@ -462,13 +487,15 @@ Manifest v10 adds root and scheduled Layout presentations. A Layout entry includ
 
 Dashboard routes include `GET/POST /takeovers`, `GET /takeovers/{id}`, `POST /takeovers/{id}/cancel`. A Takeover has a `class` (`life_safety`, `emergency`, `operator`, or `automation`); Studio starts `operator` or `emergency`, an activation never cancels another Takeover, and each screen shows the strongest active class (see `docs/takeover-and-operations.md`). Other operations routes include `GET/POST /screens/{id}/commands`, and command cancellation. Device-authenticated players use `GET /player/commands`, `POST /player/commands/{id}/acknowledge`, and `POST /player/commands/{id}/result`. Commands are typed, bounded, expiring, and scoped to the authenticated screen. The former one-off website clearing route is replaced by `clear_website_data`.
 
-`GET /alerts/nws` returns the NWS monitor, automatic Takeover rules, poll health, and active matches. `GET /alerts/nws/zones?area=OH` returns the official county and forecast-zone choices for a state or territory. Owners and Administrators manage scope with `PUT /alerts/nws/monitor`, test retrieval with `POST /alerts/nws/poll`, and create, replace, or delete rules beneath `/alerts/nws/rules`. Rules use closed severity and urgency thresholds, a bounded duration, explicit screen/group targets, a `responseMode` of `takeover` or `ticker`, and a `presentationMode` of `builtin` or `playlist`. Built-in mode creates a hidden Tilecast-managed fullscreen alert presentation and updates it with the matching NWS event, headline, severity, affected area, instructions, sender, and expiry. Playlist mode requires a ready custom playlist. A matching alert raises one idempotent Takeover per rule; when it disappears from the active feed, Tilecast ends that Takeover and restores current playback.
+`GET /alerts/nws` returns the NWS monitor, the alert rules, poll health, and active matches. `GET /alerts/nws/zones?area=OH` returns the official county and forecast-zone choices for a state or territory. `POST /alerts/nws/poll` requests an immediate poll. Emergency Alerts uses Plugin Manifest API 3, so the host generates the other routes ([plugin-api-v3.md](plugin-api-v3.md)). `GET/PUT /alerts/nws/settings/organization` reads and writes the monitor (`enabled`, `connection`, `areas`, `zones`, `pollIntervalSeconds`) with `expectedRevision`. Monitoring reaches `api.weather.gov` through an `nws` connection at `/plugins/emergency_alerts/connections`. Rules are instances beneath `/alerts/nws/rules`: `GET` and `POST` on the collection, `GET`, `PUT` with `expectedRevision`, and `DELETE` on `/alerts/nws/rules/{id}`. A rule document is flat: `name`, `enabled`, `targetScope` (`screens` or `groups`), `targetIds`, closed severity and urgency thresholds, a bounded duration, a `responseMode` of `takeover` or `ticker`, and a `presentationMode` of `builtin` or `playlist`. Built-in mode creates a hidden Tilecast-managed fullscreen alert presentation and updates it with the matching NWS event, headline, severity, affected area, instructions, sender, and expiry. Playlist mode requires a ready custom playlist. A matching alert raises one idempotent Takeover per rule; when it disappears from the active feed, Tilecast ends that Takeover and restores current playback.
 
-Ticker mode answers instead with a bar along the bottom of the targeted screens, delivered through the manifest `plugins` array rather than as a Takeover, shaped by `tickerDisplayMode` (`overlay` or `push`), `tickerHeightPx` (40–320), and `tickerSpeed` (`slow`, `medium`, `fast`). It always shows the live alert: a ticker rule that also names a playlist is rejected with `alert_rule_invalid`. Bar geometry is stored for every rule so switching a rule between responses does not lose it.
+Ticker mode answers instead with a bar along the bottom of the targeted screens, delivered as Player plugin state rather than as a Takeover, shaped by `tickerDisplayMode` (`overlay` or `push`), `tickerHeightPx` (40–320), and `tickerSpeed` (`slow`, `medium`, `fast`). It always shows the live alert: a ticker rule that also names a playlist is rejected with `invalid_plugin_configuration`. Bar geometry is stored for every rule so switching a rule between responses does not lose it.
 
 ## Settings and configuration
 
-Organization settings use `GET/PATCH /settings` with optimistic revision checking. Preferences use `GET/PATCH /me/preferences`. Group and screen policies have typed GET/PUT/DELETE routes; `/screens/{id}/effective-policy` returns values and administrative sources. Players receive source-free effective values from `/player/config` with ETag support. System status and fixed maintenance actions expose health without secrets. Owner import/export requires preview before apply.
+Organization settings use `GET/PATCH /settings` with optimistic revision checking. Preferences use `GET/PATCH /me/preferences`. Group and screen policies have typed GET/PUT/DELETE routes; `/screens/{id}/effective-policy` returns values and administrative sources. Players receive source-free effective values from `/player/config` with ETag support. System status and fixed maintenance actions expose health without secrets. Owner import/export requires preview before apply. Preview includes the receiver organization revision and a sorted list of existing overrides that will reset because they are absent from the file. Studio sends the quoted revision in the apply request’s `If-Match` header; a stale revision is rejected with 409.
+
+Preview and apply validate the policy targets on the receiving installation. Apply writes the organization settings, scheduling timezone, and policies in one transaction. A failed import does not change these settings or their revisions.
 
 Stable settings errors include `unknown_setting`, `invalid_setting_value`, `setting_not_allowed_at_scope`, `setting_exceeds_hard_limit`, `settings_revision_conflict`, `settings_import_invalid`, `settings_import_version_unsupported`, and `branding_asset_invalid`.
 
@@ -502,15 +529,16 @@ Publication verifies that every referenced Playlist/Layout is still the root rev
 
 ## Screen access
 
-`GET /users/{id}/screen-scopes` and `PUT /users/{id}/screen-scopes` manage the screen access policy of an account. The policy has an explicit `mode`: `all`, or `restricted` to the granted locations and Display Groups in `scopes`. `PUT` requires `mode`. A restricted policy without grants, and an account without a policy, reach no screen. An Owner cannot be restricted, and nobody can change their own screen access. `POST /users` takes `screenAccess` and writes it in the same transaction as the account; when it is omitted, the account is restricted with no grants. Screen routes enforce it: an out-of-scope screen answers `404 screen_not_found` rather than `403`, so a scoped operator cannot enumerate the rest of the fleet, and an operation naming a mix answers `403 out_of_scope`. `GET /screens` is filtered by the same predicate that authorizes each operation. An update deployment is not a screen, so the update-deployment routes are scoped by the set of screens the deployment reaches: the reads narrow to the caller's screens and every count is a count of those, cancelling answers `403 out_of_scope` unless the caller reaches the whole deployment, a retry follows the single-screen rule, and a deployment reaching nothing in scope answers `404`. Historical Activity reporting is not scoped. Locations and Presentation Network definitions need `screen.locations.manage` or `screen.networks.manage` and access to every screen. See [Screen access](screen-scopes.md).
+`GET /users/{id}/screen-scopes` and `PUT /users/{id}/screen-scopes` manage the screen access policy of an account. The policy has an explicit `mode`: `all`, or `restricted` to the granted locations and Display Groups in `scopes`. `PUT` requires `mode`. `GET` answers `404 user_not_found` for an unknown account and `403 forbidden` for an account the caller cannot manage, apart from the caller's own. A restricted policy without grants, and an account without a policy, reach no screen. An Owner cannot be restricted, and nobody can change their own screen access. `POST /users` takes `screenAccess` and writes it in the same transaction as the account; when it is omitted, the account is restricted with no grants. Screen routes enforce it: an out-of-scope screen answers `404 screen_not_found` rather than `403`, so a scoped operator cannot enumerate the rest of the fleet, and an operation naming a mix answers `403 out_of_scope`. `GET /screens` is filtered by the same predicate that authorizes each operation. An update deployment is not a screen, so the update-deployment routes are scoped by the set of screens the deployment reaches: the reads narrow to the caller's screens and every count is a count of those, cancelling answers `403 out_of_scope` unless the caller reaches the whole deployment, a retry follows the single-screen rule, and a deployment reaching nothing in scope answers `404`. Activity reports read only reachable screens, and an incident whose primary screen is out of scope answers `404 incident_not_found`. The audit log is not scoped. Locations and Presentation Network definitions need `screen.locations.manage` or `screen.networks.manage` and access to every screen. See [Screen access](screen-scopes.md).
 
 ### Roles and content access
 
-- `GET /api/v1/roles` lists the built-in and custom roles. Each role includes its `capabilities`, its active `userCount`, whether the caller may `edit` it, and whether the caller may `assign` it.
-- `GET /api/v1/roles/capabilities` returns the closed capability vocabulary with the group, requirements, and delegation flags of each entry.
+- `GET /api/v1/roles` lists the built-in and custom roles. Each role includes its `capabilities`, the `inactiveCapabilities` that it holds for a plugin that is not installed, its active `userCount`, whether the caller may `edit` it, and whether the caller may `assign` it.
+- `GET /api/v1/roles/capabilities` returns the closed capability vocabulary with the group, requirements, and delegation flags of each entry. Plugin capabilities follow in the group `plugin`, with `plugin`, `pluginName`, `title`, `description`, and `active`. An inactive plugin capability is never `grantable`.
 - `POST /api/v1/roles`, `PATCH /api/v1/roles/{key}`, and `DELETE /api/v1/roles/{key}` manage custom roles. They need `roles.manage`. A custom role key starts with `custom.`. The Server answers `403 role_delegation` when the caller would grant a capability it does not hold or a capability that administers access, `403 role_protected` for a built-in role, `409 role_in_use` when an account holds the role, and `409 role_name_taken` for a duplicate name.
 - `GET /api/v1/users/{id}/content-access` and `PUT /api/v1/users/{id}/content-access` read and replace an account's content access (`libraryMode`, `tagMode`, `folderIds`, `tagIds`). They need `users.manage`. The Owner cannot be restricted, and nobody can change their own content access. A grant outside the caller's own reach answers `403 content_access_delegation`.
 - `GET /api/v1/me/access` returns the signed-in account's role, effective capabilities, content modes, and writable folder IDs.
+- `GET /api/v1/navigation` returns Studio's navigation catalog for the caller: groups, destinations with their Studio paths and icon tokens, and `features`, the native contracts that the Server supports (`operations`, `media`, and `content`). It needs the `read` scope. The Server keeps only the destinations whose route requirements the caller's capabilities meet, and localizes labels with the stored language preference, then `Accept-Language`, then English. The catalog comes from a manifest that Studio's route metadata generates. See [Server catalog](ios-app.md#server-catalog).
 - The `role` field of the user routes is a role key. The five built-in keys remain valid.
 - A restricted account that attempts an action that needs the whole library receives `403 content_scope_restricted`. A tag it may not apply answers `403 tag_not_assignable`.
 
@@ -547,4 +575,63 @@ Notification volume is derived from incidents, not from events: each incident no
 
 `GET /api/v1/provider-catalog` returns the legacy compatibility catalog. `GET /api/v1/content-definitions` returns the authoritative release definitions. `POST /api/v1/widgets/compile-preview` compiles an authorized draft into the same resolved declarative presentation document used by v13 manifests.
 
-Player heartbeats may include `presentationSchemaVersions`, `nativePresentationCapabilities`, `webRuntimeVersion`, and `webBundleLimitBytes`. The server uses these bounded fields for v13 negotiation; they never authorize arbitrary executable features.
+Player heartbeats may include `presentationSchemaVersions`, `nativePresentationCapabilities`, `webRuntimeVersion`, and `webBundleLimitBytes`. The server uses these bounded fields for v13 negotiation; they never authorize arbitrary executable features. The [Player protocol](player-protocol.md#presentation-capability-reports) tells how the server stores a full report, an empty report, and a heartbeat without a report.
+
+## Installation management
+
+These routes are Studio-session only and require `system.manage`. They are
+not integration, plugin, MCP, or Player APIs.
+
+- `GET /api/v1/system/installation` reports Container or Managed, health,
+  local checks, release verification, and supported host operations. A
+  disconnected or incompatible Supervisor is still Managed.
+- `GET /api/v1/system/storage`, `/api/v1/system/resources`, and
+  `/api/v1/system/configuration` report measured storage and resources,
+  and deployment setting ownership. They never return secrets.
+- `GET /api/v1/system/managed/diagnostics`, `/api/v1/system/managed/jobs`,
+  and `/api/v1/system/managed/jobs/{id}` report Supervisor checks and
+  durable job history.
+- `GET /api/v1/system/managed/email` returns the mail relay configuration
+  and revision, with only a password-present flag.
+- `GET /api/v1/system/managed/tuning` returns the twelve bounded Server tuning
+  values and deployment revision. `PUT` on the same route requires an Owner
+  and CSRF, accepts the same document, and returns a restart job. A stale
+  revision or invalid setting is refused.
+- `GET /api/v1/system/managed/logs` requires an Owner. The log output is
+  bounded and redacted.
+- `POST /api/v1/system/managed/repair` and
+  `POST /api/v1/system/managed/restart` require an Owner, CSRF, and explicit
+  confirmation. Restart accepts only Server, PostgreSQL, or both.
+- `PUT /api/v1/system/managed/email` requires an Owner and CSRF. It accepts
+  a revision and password action, and returns a job. The password is never
+  returned or recorded in audit rows.
+- `GET /api/v1/system/managed/network` returns the network settings, the
+  Studio origin, the Player origins, discovery, the measured certificate,
+  and a pending change. It never returns a tunnel token.
+- `GET /api/v1/system/managed/network/interfaces` requires an Owner. It
+  returns the host interfaces and the recommended local address.
+- `POST /api/v1/system/managed/network/plan` requires an Owner and CSRF. It
+  validates a proposal and runs the host checks without a change. It also
+  returns the passkey consequences of the new Studio origin.
+- `POST /api/v1/system/managed/network/changes` requires an Owner, CSRF,
+  and `confirm`. It returns a job. It refuses `owner_recovery_required` when
+  the new origin disables the only second factor of the acting Owner, and
+  `passkeys_acknowledgement_required` until passkey users are acknowledged.
+  A tunnel token is accepted only with `tokenAction: "replace"`.
+- `POST /api/v1/system/managed/network/transaction/confirm` requires an
+  Owner and CSRF. The browser `Origin` of the request must be the new Studio
+  origin.
+- `POST /api/v1/system/managed/network/transaction/cancel` requires an
+  Owner and CSRF. It restores the previous network settings.
+
+`GET /install-edge.sh?network=local` writes `TILECAST_LOCAL_PLAYER_URL` into the
+Edge bootstrap instead of `TILECAST_PUBLIC_URL`. It returns
+`404 local_player_url_unavailable` when the variable is not set. The request
+Host never selects the address. The Legacy recovery endpoint `GET /install.sh` and
+`GET /install-airplay.sh` accept the same parameter.
+
+Mutation responses use HTTP 202. Host operations on Container return
+`409 not_managed`; a disconnected or incompatible Supervisor returns
+HTTP 503. A busy job or stale revision returns HTTP 409. Rate limits return
+HTTP 429. Use the job status endpoint to recover progress after reload or
+Server restart. The exact payloads are in the [OpenAPI contract](openapi.yaml).

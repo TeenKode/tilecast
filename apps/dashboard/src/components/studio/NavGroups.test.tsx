@@ -1,14 +1,22 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarNavigation } from "./SidebarNavigation.fixture";
 import { mockAuthAs } from "../../test/capabilities";
+import { SidebarTrigger } from "../ui/sidebar";
+
+const viewport = vi.hoisted(() => ({ mobile: false }));
+vi.mock("@/hooks/use-mobile", () => ({
+  useIsMobile: () => viewport.mobile,
+}));
 
 beforeEach(() => {
+  viewport.mobile = false;
   mockAuthAs("owner");
 });
 
@@ -40,7 +48,14 @@ function stubFormsFetch(items: { grantedCapabilities: GrantedCapability[] }[]) {
   );
 }
 
-function renderNav(pathname = "/") {
+function CurrentPath() {
+  return <output data-testid="current-path">{useLocation().pathname}</output>;
+}
+
+function renderNav(
+  pathname = "/",
+  collapseMode: "offcanvas" | "icon" = "offcanvas",
+) {
   stubFormsFetch([]);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -48,11 +63,69 @@ function renderNav(pathname = "/") {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[pathname]}>
-        <SidebarNavigation />
+        <SidebarNavigation collapseMode={collapseMode}>
+          <SidebarTrigger />
+          <CurrentPath />
+        </SidebarNavigation>
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
+
+describe("sidebar navigation and focus", () => {
+  it("switches the sidebar wordmark to the standalone mark and back", async () => {
+    const user = userEvent.setup();
+    const { container } = renderNav("/", "icon");
+    const home = container.querySelector('[data-slot="sidebar-header"] a');
+    const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
+    expect(home).toHaveAccessibleName();
+    expect(home?.querySelector("svg")).toHaveAttribute(
+      "viewBox",
+      "0 0 1157.43 245.25",
+    );
+
+    await user.click(trigger);
+    const mark = home?.querySelector("svg");
+    expect(mark).toHaveAttribute("viewBox", "0 0 257.49 245.25");
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect(mark?.querySelectorAll("path")).toHaveLength(3);
+    expect(home).toHaveAccessibleName();
+
+    await user.click(trigger);
+    expect(home?.querySelector("svg")).toHaveAttribute(
+      "viewBox",
+      "0 0 1157.43 245.25",
+    );
+  });
+
+  it("closes the mobile sheet after navigating to a destination", async () => {
+    viewport.mobile = true;
+    const user = userEvent.setup();
+    renderNav();
+    await user.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
+    const sheet = await screen.findByRole("dialog");
+    await user.click(screen.getByRole("link", { name: "Fleet" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("current-path")).toHaveTextContent("/screens"),
+    );
+    await waitFor(() => expect(sheet).not.toHaveAttribute("data-open"));
+  });
+
+  it("removes a collapsed offcanvas sidebar from focus navigation", async () => {
+    const user = userEvent.setup();
+    renderNav();
+    const link = screen.getByRole("link", { name: "Fleet" });
+    const container = link.closest('[data-slot="sidebar-container"]');
+    const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
+    link.focus();
+    expect(link).toHaveFocus();
+    await user.keyboard("{Control>}b{/Control}");
+    expect(container).toHaveAttribute("inert");
+    expect(trigger).toHaveFocus();
+    await user.click(trigger);
+    expect(container).not.toHaveAttribute("inert");
+  });
+});
 
 describe("static sidebar groups", () => {
   it("keeps every destination visible and category labels noninteractive", () => {
@@ -120,10 +193,25 @@ describe("static sidebar groups", () => {
       screen.getByRole("link", { name: "Settings" }),
     );
     expect(footer).toContainElement(
-      screen.getByRole("button", { name: /Open account menu/ }),
+      screen.getByRole("button", { expanded: false, name: /User/ }),
     );
     expect(footer?.querySelectorAll("a[href]")).toHaveLength(0);
     expect(footer?.className).not.toContain("border-t");
+  });
+
+  it("keeps the account avatar and its border circular", () => {
+    renderNav();
+    const account = screen.getByRole("button", {
+      expanded: false,
+      name: /User/,
+    });
+    expect(account.querySelector('[data-slot="avatar"]')).toHaveClass(
+      "rounded-full",
+      "after:rounded-full",
+    );
+    expect(account.querySelector('[data-slot="avatar-fallback"]')).toHaveClass(
+      "rounded-full",
+    );
   });
 });
 

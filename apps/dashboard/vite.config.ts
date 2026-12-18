@@ -24,7 +24,10 @@ const dashboardSourceMap =
   process.env.TILECAST_DASHBOARD_SOURCEMAP === "true" ||
   process.env.TILECAST_DASHBOARD_SOURCEMAP === "1";
 
+const devServer = process.env.TILECAST_DEV_SERVER ?? "http://localhost:8080";
+
 export default defineConfig({
+  define: { __PUBLIC_DEMO__: "false" },
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: [
@@ -75,15 +78,21 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: 5173,
+    // TILECAST_DEV_SERVER selects another local Server, as the
+    // accessibility suite in e2e/accessibility does.
     proxy: {
-      "/api": "http://localhost:8080",
+      "/api": devServer,
       // Same-origin OpenFreeMap proxy used by MapLibre (see src/lib/maplibre.ts).
-      "/maps": "http://localhost:8080",
-      "/healthz": "http://localhost:8080",
-      "/readyz": "http://localhost:8080",
+      "/maps": devServer,
+      "/healthz": devServer,
+      "/readyz": devServer,
     },
   },
-  build: { sourcemap: dashboardSourceMap },
+  build: {
+    sourcemap: dashboardSourceMap,
+    assetsInlineLimit: (filePath) =>
+      /[\\/]favicon(?:-dark)?\.png$/.test(filePath) ? false : undefined,
+  },
   test: {
     coverage: {
       provider: "v8",

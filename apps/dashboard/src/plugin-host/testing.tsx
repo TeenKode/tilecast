@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { RouterProvider, createMemoryRouter } from "react-router";
 import { StudioSessionProvider, type StudioSession } from "./session";
 import { builtinCapabilities } from "../test/capabilities";
+import { RethrowRouteError } from "../test/RethrowRouteError";
 export { StudioSessionProvider };
 
 /**
@@ -65,12 +66,16 @@ export function renderPluginRoute(
   // the same navigation blocking the shipped shell provides.
   const router = createMemoryRouter(
     [
-      ...patterns.map((pattern) => ({ path: pattern, element })),
-      { path: "*", element },
+      ...patterns.map((pattern) => ({
+        path: pattern,
+        element,
+        errorElement: <RethrowRouteError />,
+      })),
+      { path: "*", element, errorElement: <RethrowRouteError /> },
     ],
     { initialEntries: [path] },
   );
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <StudioSessionProvider
         session={{
@@ -90,6 +95,7 @@ export function renderPluginRoute(
       </StudioSessionProvider>
     </QueryClientProvider>,
   );
+  return { ...view, queryClient: client };
 }
 
 /** Base UI Select hides its native control, so pick the way a person does. */
@@ -134,7 +140,8 @@ export function stubStudioApi({
             typeof init.body === "string" ? init.body : "{}",
           ) as Record<string, unknown>,
         );
-        return reply({});
+        // A write answers the saved document, as the Server does.
+        return reply(respond(path) ?? {});
       }
       const answer = respond(path);
       if (answer !== undefined) return reply(answer);

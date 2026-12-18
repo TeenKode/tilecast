@@ -120,6 +120,7 @@ export function PresentationNetworksPanel({
   // and is never rehydrated from a GET response.
   const [secret, setSecret] = useState("");
   const [assignmentIds, setAssignmentIds] = useState<string[]>([]);
+  const assignedScreenIds = new Set(assignmentIds);
   const [assignmentSearch, setAssignmentSearch] = useState("");
 
   const detail = useQuery({
@@ -318,7 +319,17 @@ export function PresentationNetworksPanel({
           </Button>
         </div>
 
-        {networks.isLoading ? (
+        {networks.isError && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              {apiErrorMessage(networks.error)}
+            </AlertDescription>
+            <Button variant="outline" onClick={() => void networks.refetch()}>
+              {t("common:actions.retry")}
+            </Button>
+          </Alert>
+        )}
+        {networks.isError && !networks.data ? null : networks.isLoading ? (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Spinner aria-hidden="true" />
             {t("networks.loading")}
@@ -667,7 +678,21 @@ export function PresentationNetworksPanel({
                   <p className="text-sm text-muted-foreground">
                     {t("networks.assignedHint")}
                   </p>
-                  {screens.isLoading ? (
+                  {screens.isError && (
+                    <Alert variant="destructive">
+                      <AlertDescription>
+                        {apiErrorMessage(screens.error)}
+                      </AlertDescription>
+                      <Button
+                        variant="outline"
+                        onClick={() => void screens.refetch()}
+                      >
+                        {t("common:actions.retry")}
+                      </Button>
+                    </Alert>
+                  )}
+                  {screens.isError &&
+                  !screens.data ? null : screens.isLoading ? (
                     <span className="text-sm text-muted-foreground">
                       {t("networks.loadingPlayers")}
                     </span>
@@ -710,7 +735,7 @@ export function PresentationNetworksPanel({
                             >
                               <Checkbox
                                 id={"presentation-network-screen-" + screen.id}
-                                checked={assignmentIds.includes(screen.id)}
+                                checked={assignedScreenIds.has(screen.id)}
                                 onCheckedChange={(checked) =>
                                   setAssignmentIds((current) =>
                                     checked === true

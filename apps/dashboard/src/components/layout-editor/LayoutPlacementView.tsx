@@ -1,4 +1,3 @@
-import { Button } from "../ui/button";
 import {
   AppPlacementPreview,
   AssetPlaybackPreview,
@@ -27,6 +26,7 @@ import type {
   LayoutPlacement,
   Playlist,
 } from "../../api/types";
+import { api } from "../../api/client";
 import { layoutFontStack } from "../../layoutFonts";
 
 export function LayoutPlacementView({
@@ -38,11 +38,11 @@ export function LayoutPlacementView({
   assetsById,
   previewValues,
   playbackPreview = false,
+  paused,
+  muted,
   previewDate,
   captureCoordinator,
-  selected = false,
   onPointerDown,
-  onResize,
   onContextMenu,
 }: {
   item: LayoutPlacement;
@@ -58,6 +58,8 @@ export function LayoutPlacementView({
   assetsById?: Map<string, Asset>;
   previewValues?: Record<string, Record<string, string>>;
   playbackPreview?: boolean;
+  paused?: boolean;
+  muted?: boolean;
   /** Layout-selected preview date (YYYY-MM-DD) for V2 Widget zones. */
   previewDate?: string;
   /**
@@ -65,9 +67,7 @@ export function LayoutPlacementView({
    * popup and playlist previews are never rasterized into thumbnails.
    */
   captureCoordinator?: LayoutCaptureCoordinator;
-  selected?: boolean;
   onPointerDown?: (event: ReactPointerEvent) => void;
-  onResize?: (event: ReactPointerEvent) => void;
   onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void;
 }) {
   const { t } = useTranslation("layouts");
@@ -87,12 +87,7 @@ export function LayoutPlacementView({
   );
   return (
     <div
-      className={
-        "layout-placement " +
-        (selected ? "is-selected" : "") +
-        " " +
-        (item.locked ? "is-locked" : "")
-      }
+      className={"layout-placement" + (item.locked ? " is-locked" : "")}
       style={style}
       onPointerDown={onPointerDown}
       // Capture phase so the menu target is set before the Base UI trigger opens.
@@ -115,6 +110,8 @@ export function LayoutPlacementView({
             playlist={playlist}
             assetsById={assetsById ?? new Map()}
             previewDate={previewDate}
+            paused={paused}
+            muted={muted}
           />
         ) : playlistPreviewItem?.thumbnailUrl ? (
           <img
@@ -140,11 +137,22 @@ export function LayoutPlacementView({
         )
       ) : item.type === "asset" ? (
         playbackPreview && content ? (
-          <AssetPlaybackPreview asset={content} placement={item} />
+          <AssetPlaybackPreview
+            asset={content}
+            placement={item}
+            paused={paused}
+            muted={muted}
+          />
         ) : content?.thumbnailUrl ? (
           <img
             className="layout-asset-placement"
-            src={content.thumbnailUrl}
+            // A thumbnail is a small JPEG: it blurs at canvas size and turns
+            // transparency black. Videos keep their poster.
+            src={
+              content.type === "image" && content.processingStatus === "ready"
+                ? api.assetPreviewUrl(content.id)
+                : content.thumbnailUrl
+            }
             alt=""
             draggable={false}
             style={assetPreviewStyle(
@@ -254,16 +262,6 @@ export function LayoutPlacementView({
               (primitive?.strokeColor ?? "transparent"),
             borderRadius: String(primitive?.cornerRadius ?? 0) + "px",
           }}
-        />
-      )}
-      {selected && !item.locked && onResize && (
-        <Button
-          type="button"
-          variant="outline"
-          size="icon-xs"
-          className="layout-resize-handle"
-          aria-label={t("editor.resizeLabel")}
-          onPointerDown={onResize}
         />
       )}
     </div>

@@ -37,7 +37,10 @@ Update metadata and APK ranges require device authentication. An active deployme
 
 Commands contain only identifiers, the expected version and hash, the mode, and the expiration. They do not contain URLs, credentials, or paths.
 
-Releases come only from `gbyo/tilecast`. The server verifies the Ed25519 statement, APK checksum, Android signature, and signing certificate.
+The Server's GitHub release source is fixed to `TeenKode/tilecast` in this fork.
+Studio can also accept verified direct uploads. The Server verifies the release
+manifest signature and artifact checksum. For Android it also checks the APK
+signature and signing certificate.
 
 ## Identity changes during a session
 

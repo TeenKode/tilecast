@@ -10,19 +10,11 @@ import type { SettingDefinition } from "../api/types";
 import type { TFunction } from "i18next";
 import { useAuth } from "../auth/AuthProvider";
 import { SettingControl } from "./SettingControl";
+import { SettingsActionBar } from "./SettingsActionBar";
 import { descriptionFor, enumLabel, titleFor } from "./settingDisplay";
 import { normalizeSettingValues } from "./settingValues";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "../components/ui/alert-dialog";
+import { useConfirm } from "../components/ConfirmDialog";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
@@ -39,76 +31,7 @@ import {
 import { Field, FieldLabel } from "../components/ui/field";
 import { Switch } from "../components/ui/switch";
 import { hasCapability } from "../auth/capabilities";
-
-type PolicyGroupTitleKey =
-  | "policies.groups.playback.title"
-  | "policies.groups.storage.title"
-  | "policies.groups.sync.title"
-  | "policies.groups.websites.title"
-  | "policies.groups.reliability.title"
-  | "policies.groups.power.title"
-  | "policies.groups.accessibility.title"
-  | "policies.groups.updates.title";
-type PolicyGroupDescriptionKey =
-  | "policies.groups.playback.description"
-  | "policies.groups.storage.description"
-  | "policies.groups.sync.description"
-  | "policies.groups.websites.description"
-  | "policies.groups.reliability.description"
-  | "policies.groups.power.description"
-  | "policies.groups.accessibility.description"
-  | "policies.groups.updates.description";
-
-// Group headings hold translation keys, never rendered text. The titleKey
-// doubles as the stable identifier for expansion state.
-const dedicatedPolicyKeys = new Set(["edge.airplay.beta_enabled"]);
-
-const policyGroups: {
-  titleKey: PolicyGroupTitleKey;
-  descriptionKey: PolicyGroupDescriptionKey;
-  prefixes: readonly string[];
-}[] = [
-  {
-    titleKey: "policies.groups.playback.title",
-    descriptionKey: "policies.groups.playback.description",
-    prefixes: ["player.playback."],
-  },
-  {
-    titleKey: "policies.groups.storage.title",
-    descriptionKey: "policies.groups.storage.description",
-    prefixes: ["player.cache.", "player.download."],
-  },
-  {
-    titleKey: "policies.groups.sync.title",
-    descriptionKey: "policies.groups.sync.description",
-    prefixes: ["player.sync.", "player.identify."],
-  },
-  {
-    titleKey: "policies.groups.websites.title",
-    descriptionKey: "policies.groups.websites.description",
-    prefixes: ["player.website."],
-  },
-  {
-    titleKey: "policies.groups.reliability.title",
-    descriptionKey: "policies.groups.reliability.description",
-    prefixes: ["reliability.", "managed_kiosk.", "linux_kiosk."],
-  },
-  {
-    titleKey: "policies.groups.power.title",
-    descriptionKey: "policies.groups.power.description",
-    prefixes: ["power."],
-  },
-  {
-    titleKey: "policies.groups.accessibility.title",
-    descriptionKey: "policies.groups.accessibility.description",
-    prefixes: ["accessibility."],
-  },
-  {
-    titleKey: "policies.groups.updates.title",
-    descriptionKey: "policies.groups.updates.description",
-    prefixes: ["player.update."],
-  },
-];
+import { dedicatedPolicyKeys, policyGroups } from "./policyGroups";
 
 export function PlayerPolicyEditor({
   target,
@@ -142,7 +65,7 @@ export function PlayerPolicyEditor({
   const [priority, setPriority] = useState(0);
   const [search, setSearch] = useState("");
   const [overriddenOnly, setOverriddenOnly] = useState(false);
-  const [confirmReset, setConfirmReset] = useState(false);
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const initializedRevision = useRef<number | null>(null);
 
@@ -330,44 +253,32 @@ export function PlayerPolicyEditor({
               variant="destructive"
               size="sm"
               disabled={!overrideCount || reset.isPending}
-              onClick={() => setConfirmReset(true)}
+              onClick={() => {
+                void confirm({
+                  title: t("policies.resetTitle"),
+                  body: t("policies.resetDescription"),
+                  action: t("policies.resetAll"),
+                  cancel: t("policies.keepOverrides"),
+                  destructive: true,
+                }).then((confirmed) => {
+                  if (confirmed) reset.mutate();
+                });
+              }}
             >
               {t("policies.resetAll")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={!dirty || save.isPending}
-              onClick={() => save.mutate()}
-            >
-              {save.isPending
-                ? t("common:actions.saving")
-                : t("common:actions.saveChanges")}
             </Button>
           </>
         )}
       </div>
-      <AlertDialog open={confirmReset} onOpenChange={setConfirmReset}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("policies.resetTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("policies.resetDescription")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("policies.keepOverrides")}</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={reset.isPending}
-              onClick={() => reset.mutate()}
-            >
-              {reset.isPending
-                ? t("policies.resetting")
-                : t("policies.resetAll")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {confirmDialog}
+      {reset.isError && (
+        <Alert variant="destructive">
+          <AlertTitle>{t("policies.resetErrorTitle")}</AlertTitle>
+          <AlertDescription>
+            {t("policies.saveErrorDescription")}
+          </AlertDescription>
+        </Alert>
+      )}
 
       {save.isError && (
         <Alert variant="destructive">
@@ -498,31 +409,15 @@ export function PlayerPolicyEditor({
         </Collapsible>
       )}
 
-      {manageable && dirty && (
-        <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-border bg-background py-4">
-          <strong className="text-sm font-medium">
-            {t("policies.unsaved")}
-          </strong>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={save.isPending}
-              onClick={cancelChanges}
-            >
-              {t("common:actions.cancel")}
-            </Button>
-            <Button
-              type="button"
-              disabled={save.isPending}
-              onClick={() => save.mutate()}
-            >
-              {save.isPending
-                ? t("common:actions.saving")
-                : t("common:actions.saveChanges")}
-            </Button>
-          </div>
-        </div>
+      {manageable && (
+        <SettingsActionBar
+          dirty={dirty || save.isPending}
+          saving={save.isPending}
+          unsavedTitle={t("policies.unsaved")}
+          description={null}
+          onCancel={cancelChanges}
+          onSave={() => save.mutate()}
+        />
       )}
     </section>
   );

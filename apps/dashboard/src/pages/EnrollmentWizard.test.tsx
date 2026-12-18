@@ -9,6 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../auth/AuthProvider";
 import { EnrollmentWizard, LoadingButton } from "./EnrollmentWizard";
 
+// input-otp probes a password-manager overlay using this browser API.
+if (!document.elementFromPoint) {
+  document.elementFromPoint = () => null;
+}
+
 const authStatus = {
   setupRequired: false,
   authenticated: true,
@@ -66,33 +71,53 @@ function requestUrl(input: string | Request): string {
 function stubServer(overrides: Partial<typeof security> = {}) {
   const state = { ...security, ...overrides };
   const calls: string[] = [];
-  const fetchMock = vi.fn((input: string | Request) => {
-    calls.push(requestUrl(input));
-    if (requestUrl(input).endsWith("/auth/status"))
-      return Promise.resolve(jsonResponse(authStatus));
-    if (requestUrl(input).endsWith("/me/security"))
-      return Promise.resolve(jsonResponse(state));
-    if (requestUrl(input).endsWith("/me/security/totp"))
-      return Promise.resolve(
-        jsonResponse({
-          provisioningUri: "otpauth://totp/Tilecast:gibson?secret=ABCDEF",
-          secret: "ABCDEF",
-        }),
-      );
-    if (requestUrl(input).endsWith("/me/security/totp/confirm")) {
-      state.totpEnrolled = true;
-      return Promise.resolve(jsonResponse(state));
-    }
-    if (requestUrl(input).endsWith("/me/security/recovery-codes")) {
-      state.recoveryCodesRemaining = 2;
-      return Promise.resolve(
-        jsonResponse({ codes: ["aaaa-bbbb", "cccc-dddd"] }),
-      );
-    }
-    throw new Error(`unexpected request: ${requestUrl(input)}`);
-  });
+  const bodies: Record<string, unknown> = {};
+  const fetchMock = vi.fn(
+    async (input: string | Request, init?: RequestInit) => {
+      calls.push(requestUrl(input));
+      const raw =
+        typeof input === "string" ? init?.body : await input.clone().text();
+      if (typeof raw === "string" && raw)
+        bodies[new URL(requestUrl(input), "http://studio.test").pathname] =
+          JSON.parse(raw);
+      if (requestUrl(input).endsWith("/auth/status"))
+        return Promise.resolve(jsonResponse(authStatus));
+      if (requestUrl(input).endsWith("/me/security"))
+        return Promise.resolve(jsonResponse(state));
+      if (requestUrl(input).endsWith("/me/security/totp"))
+        return Promise.resolve(
+          jsonResponse({
+            provisioningUri: "otpauth://totp/Tilecast:gibson?secret=ABCDEF",
+            secret: "ABCDEF",
+          }),
+        );
+      if (requestUrl(input).endsWith("/me/security/totp/confirm")) {
+        state.totpEnrolled = true;
+        return Promise.resolve(jsonResponse(state));
+      }
+      if (requestUrl(input).endsWith("/me/security/passkeys/options"))
+        return Promise.resolve(
+          jsonResponse({
+            challengeToken: "challenge",
+            options: {
+              challenge: "AAAA",
+              rp: { id: "studio.example.org", name: "Tilecast" },
+              user: { id: "AAAA", name: "gibson", displayName: "Gibson Bell" },
+              pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+            },
+          }),
+        );
+      if (requestUrl(input).endsWith("/me/security/recovery-codes")) {
+        state.recoveryCodesRemaining = 2;
+        return Promise.resolve(
+          jsonResponse({ codes: ["aaaa-bbbb", "cccc-dddd"] }),
+        );
+      }
+      throw new Error(`unexpected request: ${requestUrl(input)}`);
+    },
+  );
   vi.stubGlobal("fetch", fetchMock);
-  return { calls, state };
+  return { calls, state, bodies };
 }
 
 function renderWizard(onFinish = vi.fn()) {
@@ -135,6 +160,30 @@ describe("the guided first sign-in", () => {
     expect(screen.getByText("Passkey")).toBeTruthy();
   });
 
+  const groupedCodes = ["123 456", "123-456"];
+  it.each(groupedCodes)("accepts a pasted code %s", async (code) => {
+    stubServer();
+    renderWizard();
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Get started" }),
+    );
+    const field = await screen.findByLabelText("Six-digit code");
+    await user.click(field);
+    await user.paste(code);
+    expect(field).toHaveValue("123456");
+    await user.type(
+      screen.getByLabelText(/Confirm your password/),
+      "a long password",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Confirm and continue" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Save your recovery codes" }),
+    ).toBeTruthy();
+  });
+
   it("walks the authenticator, recovery code, and passkey steps in order", async () => {
     stubServer();
     const onFinish = renderWizard();
@@ -147,6 +196,10 @@ describe("the guided first sign-in", () => {
     await userEvent.type(
       await screen.findByLabelText("Six-digit code"),
       "123456",
+    );
+    await userEvent.type(
+      screen.getByLabelText(/Confirm your password/),
+      "a long password",
     );
     await userEvent.click(
       screen.getByRole("button", { name: "Confirm and continue" }),
@@ -218,9 +271,14 @@ describe("the guided first sign-in", () => {
         await screen.findByLabelText("Six-digit code"),
         "123456",
       );
+      await userEvent.type(
+        screen.getByLabelText(/Confirm your password/),
+        "a long password",
+      );
       await userEvent.click(
         screen.getByRole("button", { name: "Confirm and continue" }),
       );
+      await screen.findByRole("heading", { name: "Save your recovery codes" });
       await userEvent.type(
         await screen.findByLabelText(/Confirm your password/),
         "a long password",
@@ -241,6 +299,66 @@ describe("the guided first sign-in", () => {
       else Reflect.deleteProperty(navigator, "clipboard");
     }
   }, 15_000);
+
+  it("sends the password with the authenticator code", async () => {
+    const { bodies } = stubServer();
+    renderWizard();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Get started" }),
+    );
+    await userEvent.type(
+      await screen.findByLabelText("Six-digit code"),
+      "123456",
+    );
+    const submit = screen.getByRole("button", {
+      name: "Confirm and continue",
+    });
+    // A borrowed session holds the cookie but not the password.
+    expect(submit).toBeDisabled();
+    await userEvent.type(
+      screen.getByLabelText(/Confirm your password/),
+      "a long password",
+    );
+    await userEvent.click(submit);
+    await screen.findByRole("heading", { name: "Save your recovery codes" });
+    expect(bodies["/api/v1/me/security/totp/confirm"]).toEqual({
+      code: "123456",
+      password: "a long password",
+    });
+  });
+
+  it("asks for the password before it starts a passkey", async () => {
+    const { bodies, calls } = stubServer({
+      totpEnrolled: true,
+      recoveryCodesRemaining: 10,
+    });
+    const create = vi.fn().mockResolvedValue(null);
+    Object.defineProperty(navigator, "credentials", {
+      configurable: true,
+      value: { create, get: vi.fn() },
+    });
+    renderWizard();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Get started" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Add a passkey" }),
+    ).toBeTruthy();
+    const submit = screen.getByRole("button", { name: "Add a passkey" });
+    expect(submit).toBeDisabled();
+    await userEvent.type(
+      screen.getByLabelText(/Confirm your password/),
+      "a long password",
+    );
+    await userEvent.click(submit);
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(
+      calls.filter((url) => url.endsWith("/me/security/passkeys/options")),
+    ).toHaveLength(1);
+    expect(bodies["/api/v1/me/security/passkeys/options"]).toEqual({
+      password: "a long password",
+    });
+  });
 
   it("starts at the step the account still owes", async () => {
     stubServer({ totpEnrolled: true });

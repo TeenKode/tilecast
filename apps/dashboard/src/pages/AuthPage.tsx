@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
@@ -29,8 +29,17 @@ import {
   FieldSeparator,
 } from "../components/ui/field";
 import { Input } from "../components/ui/input";
+import { Eye, EyeOff } from "lucide-react";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "../components/ui/input-group";
 import { Spinner } from "../components/ui/spinner";
 import { SetupFlow } from "./SetupFlow";
+import { BACKDROP_BRAND, useSetupBackdrop } from "./SetupBackdrop";
+import { useLoginDocumentChrome } from "./loginDocumentChrome";
 
 export function AuthPage({ mode }: { mode: "setup" | "login" }) {
   const auth = useAuth();
@@ -38,54 +47,66 @@ export function AuthPage({ mode }: { mode: "setup" | "login" }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [backgroundFailed, setBackgroundFailed] = useState(false);
+  const setup = useSetupBackdrop();
   const requestedReturn = new URLSearchParams(location.search).get("returnTo");
   const returnTo =
     requestedReturn?.startsWith("/") && !requestedReturn.startsWith("//")
-      ? requestedReturn
+      ? requestedReturn === "/screens/setup"
+        ? `${requestedReturn}${location.hash}`
+        : requestedReturn
       : "/";
+  const creatingOwner = useRef(false);
   useEffect(() => {
-    if (auth.status?.authenticated) void navigate(returnTo, { replace: true });
+    if (mode === "setup" && auth.status?.setupRequired)
+      creatingOwner.current = true;
+    if (auth.status?.authenticated)
+      void navigate(
+        mode === "setup" && creatingOwner.current ? "/welcome" : returnTo,
+        { replace: true },
+      );
     else if (auth.status && mode === "setup" && !auth.status.setupRequired)
       void navigate("/login", { replace: true });
     else if (auth.status?.setupRequired && mode === "login")
       void navigate("/setup", { replace: true });
   }, [auth.status, mode, navigate, returnTo]);
 
-  if (auth.isLoading) return <LoadingScreen />;
-  // Keep the setup flow card, but let the original right-framed artwork fill
-  // the sign-in screen without a dimming overlay or card backdrop.
   const isLogin = mode === "login";
+  // The built-in background is a CSS gradient with the glass artwork as a
+  // separate layer. An administrator's image replaces both. If that image
+  // fails, the built-in layers take its place.
+  const customBackground =
+    isLogin && auth.status?.loginBackground !== "default" && !backgroundFailed;
+  useLoginDocumentChrome(isLogin && !auth.isLoading);
+
+  if (auth.isLoading) return <LoadingScreen />;
   return (
     <main
       className={
         isLogin
-          ? "auth-page--login relative isolate flex min-h-svh flex-col items-center justify-center overflow-hidden bg-[#080f25] p-6 text-white sm:p-10 md:items-start md:px-[clamp(3rem,9vw,10rem)]"
-          : "relative isolate flex min-h-svh flex-col items-center justify-center gap-6 overflow-hidden bg-muted p-6 md:p-10"
+          ? "auth-page--login login-backdrop relative isolate flex flex-col items-center justify-center overflow-hidden text-white md:items-start"
+          : "relative isolate flex min-h-svh flex-col items-center justify-center gap-5 bg-muted px-4 py-6 sm:p-8"
       }
     >
-      {!backgroundFailed && (
-        <>
+      {isLogin ? (
+        customBackground ? (
           <img
             src="/api/v1/auth/background"
             alt=""
             aria-hidden="true"
-            className={`absolute inset-0 -z-20 size-full object-cover ${isLogin ? "object-[25%_center] md:object-center" : ""}`}
+            className="absolute inset-0 -z-20 size-full object-cover object-[25%_center] md:object-center"
             onError={() => setBackgroundFailed(true)}
           />
-          {!isLogin && <div className="absolute inset-0 -z-10 bg-black/40" />}
-        </>
+        ) : (
+          <div className="login-glass" aria-hidden="true" />
+        )
+      ) : (
+        setup.backdrop
       )}
       <div
         className={`relative z-10 flex w-full flex-col gap-6 ${mode === "setup" ? "max-w-md" : "max-w-sm"}`}
       >
         <div className={isLogin ? "flex justify-start" : "flex justify-center"}>
-          <div
-            className={
-              isLogin || backgroundFailed
-                ? ""
-                : "rounded-md bg-card/90 px-3 py-1.5"
-            }
-          >
+          <div className={isLogin || setup.failed ? "" : BACKDROP_BRAND}>
             <Brand compact />
           </div>
         </div>
@@ -97,7 +118,7 @@ export function AuthPage({ mode }: { mode: "setup" | "login" }) {
           }
         >
           {mode === "setup" ? (
-            <CardContent className="pt-6">
+            <CardContent className="py-2 sm:px-6">
               <SetupFlow />
             </CardContent>
           ) : auth.challenge ? (
@@ -166,6 +187,7 @@ function LoginFormView() {
     status,
   } = useAuth();
   const { t } = useTranslation(["auth", "common"]);
+  const [passwordVisible, setPasswordVisible] = useState(false);
   // The schema is built at render time so its messages follow the interface
   // language.
   const schema = useMemo(() => makeLoginSchema(t), [t]);
@@ -183,9 +205,8 @@ function LoginFormView() {
   useEffect(() => {
     if (!autofillReady) return;
     return watchForPasskeyAutofill();
-    // watchForPasskeyAutofill is recreated on every render; re-arming the
-    // ceremony on each one would abort the pending request the user is about
-    // to answer, so this intentionally depends only on availability.
+    // A change to the callback's session or translation dependencies must
+    // not abort a pending ceremony. Arm it only when availability changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autofillReady]);
   // The passkey button appears only when the installation can actually run a
@@ -203,20 +224,49 @@ function LoginFormView() {
             autoComplete="username webauthn"
             autoFocus
             aria-invalid={Boolean(form.formState.errors.username)}
+            aria-describedby={
+              form.formState.errors.username ? "username-error" : undefined
+            }
             {...form.register("username")}
           />
-          <FieldError errors={[form.formState.errors.username]} />
+          <FieldError
+            id="username-error"
+            errors={[form.formState.errors.username]}
+          />
         </Field>
         <Field>
           <FieldLabel htmlFor="password">{t("fields.password")}</FieldLabel>
-          <Input
-            id="password"
-            type="password"
-            autoComplete="current-password"
-            aria-invalid={Boolean(form.formState.errors.password)}
-            {...form.register("password")}
+          <InputGroup>
+            <InputGroupInput
+              id="password"
+              type={passwordVisible ? "text" : "password"}
+              autoComplete="current-password"
+              aria-invalid={Boolean(form.formState.errors.password)}
+              aria-describedby={
+                form.formState.errors.password ? "password-error" : undefined
+              }
+              {...form.register("password")}
+            />
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                type="button"
+                size="icon-sm"
+                aria-label={t("fields.showPassword")}
+                aria-pressed={passwordVisible}
+                onClick={() => setPasswordVisible((visible) => !visible)}
+              >
+                {passwordVisible ? (
+                  <EyeOff aria-hidden="true" />
+                ) : (
+                  <Eye aria-hidden="true" />
+                )}
+              </InputGroupButton>
+            </InputGroupAddon>
+          </InputGroup>
+          <FieldError
+            id="password-error"
+            errors={[form.formState.errors.password]}
           />
-          <FieldError errors={[form.formState.errors.password]} />
         </Field>
         <Field>
           <Button
@@ -295,9 +345,15 @@ function ChallengeFormView() {
                 inputMode="text"
                 autoFocus
                 aria-invalid={Boolean(form.formState.errors.code)}
+                aria-describedby={
+                  form.formState.errors.code ? "code-error" : undefined
+                }
                 {...form.register("code")}
               />
-              <FieldError errors={[form.formState.errors.code]} />
+              <FieldError
+                id="code-error"
+                errors={[form.formState.errors.code]}
+              />
             </Field>
             <Field>
               <Button

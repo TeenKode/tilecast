@@ -1,3 +1,13 @@
+import {
+  WorkflowDialog,
+  WorkflowContent,
+  WorkflowDescription,
+  WorkflowFooter,
+  WorkflowHeader,
+  WorkflowTitle,
+} from "@/native-presentation/WorkflowDialog";
+import { useOpenNativeWorkflow } from "@/native-presentation/openNativePresentation";
+import { newUuid } from "../lib/uuid";
 import { contentKeys, contentQueries } from "../data/content";
 
 import { formatDurationClock } from "../lib/formatDuration";
@@ -15,13 +25,10 @@ import {
   Copy,
   EllipsisVertical,
   FileImage,
-  FileUp,
   Folder,
   FolderPlus,
-  Library,
   Pencil,
   RotateCcw,
-  Tags,
   Trash2,
   Upload,
   X,
@@ -35,7 +42,7 @@ import {
   type DragEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { useConfirm } from "../components/ConfirmDialog";
 import {
   presentationPath,
@@ -53,25 +60,8 @@ import type {
   MediaFacetValues,
 } from "../components/content/mediaToolbarModel";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "../components/ui/alert-dialog";
-import {
-  Attachment,
-  AttachmentAction,
-  AttachmentActions,
-  AttachmentContent,
-  AttachmentDescription,
-  AttachmentMedia,
-  AttachmentTitle,
-} from "../components/ui/attachment";
+import { AttachmentAction } from "../components/ui/attachment";
+import { UploadAttachment } from "../components/content-picker/UploadAttachment";
 import { Badge } from "../components/ui/badge";
 import { AspectRatio } from "../components/ui/aspect-ratio";
 import { Button } from "../components/ui/button";
@@ -92,13 +82,6 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu";
-import {
   Empty,
   EmptyContent,
   EmptyDescription,
@@ -117,7 +100,6 @@ import {
   ItemGroup,
   ItemTitle,
 } from "../components/ui/item";
-import { Progress } from "../components/ui/progress";
 import {
   Select,
   SelectContent,
@@ -314,7 +296,10 @@ export function ContentPage() {
     media.organize || media.tag || media.archive || media.remove;
   const csrf = auth.status?.csrfToken ?? "";
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState("");
+  const [searchParams] = useSearchParams();
+  const routeSearch = searchParams.get("search") ?? "";
+  const [search, setSearch] = useState(routeSearch);
+  useEffect(() => setSearch(routeSearch), [routeSearch]);
   const [contentFilter, setContentFilter] = useState("media");
   const [status, setStatus] = useState("");
   const [sort, setSort] = useState("updated");
@@ -332,21 +317,32 @@ export function ContentPage() {
   const { confirm, dialog: confirmDialog } = useConfirm();
   const deleteCheckedAssets = async () => {
     const ids = [...checkedAssetIds];
-    try {
-      await Promise.all(ids.map((id) => api.deleteAsset(id, csrf)));
-    } catch (error) {
+    // Every delete runs to its own end. One failure must not hide the others
+    // that already succeeded on the Server.
+    const results = await Promise.allSettled(
+      ids.map((id) => api.deleteAsset(id, csrf)),
+    );
+    const failed = new Set<string>();
+    let firstError: unknown;
+    results.forEach((result, index) => {
+      if (result.status === "fulfilled") return;
+      failed.add(ids[index]!);
+      firstError ??= result.reason;
+    });
+    const deleted = ids.length - failed.size;
+    if (deleted > 0)
+      toast.add({
+        title: t("media.bulkDelete.success", { count: deleted }),
+        type: "success",
+      });
+    if (failed.size > 0)
       toast.add({
         title: t("media.errors.bulkDeleteFailed"),
-        description: apiErrorMessage(error),
+        description: apiErrorMessage(firstError),
         type: "error",
       });
-      return;
-    }
-    toast.add({
-      title: t("media.bulkDelete.success", { count: ids.length }),
-      type: "success",
-    });
-    setCheckedAssetIds(new Set());
+    // Deleted items leave the selection; failed ones stay so the user can retry.
+    setCheckedAssetIds(failed);
     refreshOrganization();
   };
   // Native hosts show these as alerts; a browser shows the web dialog.
@@ -408,7 +404,7 @@ export function ContentPage() {
       ) as SavedUpload[];
       return saved.map((item) => ({
         ...item,
-        localId: item.sessionId ?? crypto.randomUUID(),
+        localId: item.sessionId ?? newUuid(),
         state: "failed",
         error: t("media.upload.resumePrompt"),
       }));
@@ -570,7 +566,7 @@ export function ContentPage() {
     );
 
   const uploadFile = async (file: File, resume?: QueueItem) => {
-    const localId = resume?.localId ?? crypto.randomUUID();
+    const localId = resume?.localId ?? newUuid();
     if (
       resume &&
       (file.name !== resume.filename || file.size !== resume.sizeBytes)
@@ -611,6 +607,13 @@ export function ContentPage() {
         );
         sessionId = created.id;
         offset = created.offset;
+        // Keep creation alive so cancellation can recover the committed session ID.
+        // Cancelled while the Server was creating the session: the queue entry
+        // had no session id to cancel, so release it here.
+        if (controller.signal.aborted) {
+          await api.cancelUpload(sessionId, csrf).catch(() => undefined);
+          return;
+        }
       }
       updateQueue(localId, {
         sessionId,
@@ -630,7 +633,7 @@ export function ContentPage() {
         updateQueue(localId, { uploadedBytes: offset });
       }
       updateQueue(localId, { state: "finalizing" });
-      await api.completeUpload(sessionId, csrf);
+      await api.completeUpload(sessionId, csrf, controller.signal);
       toast.add({
         title: `${file.name} uploaded; processing started.`,
         type: "success",
@@ -696,7 +699,13 @@ export function ContentPage() {
       onDrop={libraryView === "active" ? dropFiles : undefined}
     >
       <h1 className="sr-only">{t("media.library.title")}</h1>
-      <div className="space-y-3">
+      <div
+        className={
+          checkedAssetIds.size > 0
+            ? "sticky top-0 z-20 space-y-3 border-b border-border bg-background py-2"
+            : "space-y-3"
+        }
+      >
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <SingleToggleGroup
@@ -863,12 +872,13 @@ export function ContentPage() {
             </span>
           </p>
           {queue.map((item) => {
-            const percent = Math.round(
-              (item.uploadedBytes / item.sizeBytes) * 100,
-            );
+            const percent = item.sizeBytes
+              ? Math.round((item.uploadedBytes / item.sizeBytes) * 100)
+              : 100;
             return (
-              <Attachment
+              <UploadAttachment
                 key={item.localId}
+                name={item.filename}
                 state={
                   item.state === "failed"
                     ? "error"
@@ -878,51 +888,42 @@ export function ContentPage() {
                         ? "idle"
                         : "processing"
                 }
-              >
-                <AttachmentMedia>
-                  <FileUp aria-hidden="true" />
-                </AttachmentMedia>
-                <AttachmentContent>
-                  <AttachmentTitle>{item.filename}</AttachmentTitle>
-                  <AttachmentDescription>
-                    {t("media.upload.progress", {
-                      uploaded: formatBytes(item.uploadedBytes, locale),
-                      total: formatBytes(item.sizeBytes, locale),
-                      percent,
-                      state: queueStateLabel(item.state, t),
-                    })}
-                  </AttachmentDescription>
-                  {item.error && (
-                    <p className="text-sm text-destructive">{item.error}</p>
-                  )}
-                  <Progress
-                    aria-label={t("media.upload.progressLabel", {
-                      name: item.filename,
-                    })}
-                    value={percent}
-                  />
-                </AttachmentContent>
-                <AttachmentActions>
-                  {item.state === "failed" && (
+                description={t("media.upload.progress", {
+                  uploaded: formatBytes(item.uploadedBytes, locale),
+                  total: formatBytes(item.sizeBytes, locale),
+                  percent,
+                  state: queueStateLabel(item.state, t),
+                })}
+                error={item.error}
+                progress={{
+                  label: t("media.upload.progressLabel", {
+                    name: item.filename,
+                  }),
+                  value: percent,
+                }}
+                actions={
+                  <>
+                    {item.state === "failed" && (
+                      <AttachmentAction
+                        aria-label={t("media.upload.retryResume", {
+                          name: item.filename,
+                        })}
+                        onClick={() => resume(item)}
+                      >
+                        <RotateCcw aria-hidden="true" />
+                      </AttachmentAction>
+                    )}
                     <AttachmentAction
-                      aria-label={t("media.upload.retryResume", {
+                      aria-label={t("media.upload.cancelUpload", {
                         name: item.filename,
                       })}
-                      onClick={() => resume(item)}
+                      onClick={() => void cancel(item)}
                     >
-                      <RotateCcw aria-hidden="true" />
+                      <X aria-hidden="true" />
                     </AttachmentAction>
-                  )}
-                  <AttachmentAction
-                    aria-label={t("media.upload.cancelUpload", {
-                      name: item.filename,
-                    })}
-                    onClick={() => void cancel(item)}
-                  >
-                    <X aria-hidden="true" />
-                  </AttachmentAction>
-                </AttachmentActions>
-              </Attachment>
+                  </>
+                }
+              />
             );
           })}
         </section>
@@ -1624,9 +1625,9 @@ function MediaAssetListRow({
   );
 }
 
-type OrganizerKind = "folder" | "collection" | "tag";
+export type OrganizerKind = "folder" | "collection" | "tag";
 
-const organizerCopy = {
+export const organizerCopy = {
   folder: {
     titleKey: "media.organizer.folderTitle",
     labelKey: "media.organizer.folderLabel",
@@ -1660,6 +1661,7 @@ const organizerCopy = {
 >;
 
 export function CreateOrganizerDialog({
+  embedded = false,
   kind,
   csrf,
   open = true,
@@ -1667,6 +1669,7 @@ export function CreateOrganizerDialog({
   onOpenChangeComplete,
   onCreated,
 }: {
+  embedded?: boolean;
   kind: OrganizerKind;
   csrf: string;
   open?: boolean;
@@ -1695,18 +1698,21 @@ export function CreateOrganizerDialog({
     },
   });
   return (
-    <Dialog
+    <WorkflowDialog
+      embedded={embedded}
+      title={t(copy.titleKey)}
+      busy={create.isPending}
       open={open}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !create.isPending) onClose();
       }}
       onOpenChangeComplete={onOpenChangeComplete}
     >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t(copy.titleKey)}</DialogTitle>
-          <DialogDescription>{t(copy.hintKey)}</DialogDescription>
-        </DialogHeader>
+      <WorkflowContent>
+        <WorkflowHeader>
+          <WorkflowTitle>{t(copy.titleKey)}</WorkflowTitle>
+          <WorkflowDescription>{t(copy.hintKey)}</WorkflowDescription>
+        </WorkflowHeader>
         <form
           className="grid gap-4"
           onSubmit={(event) => {
@@ -1749,18 +1755,23 @@ export function CreateOrganizerDialog({
               </AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
-            <Button variant="outline" type="button" onClick={onClose}>
+          <WorkflowFooter>
+            <Button
+              variant="outline"
+              type="button"
+              disabled={create.isPending}
+              onClick={onClose}
+            >
               {t("common:actions.cancel")}
             </Button>
             <Button type="submit" disabled={create.isPending}>
               {create.isPending && <Spinner aria-hidden="true" />}
               {t(copy.titleKey)}
             </Button>
-          </DialogFooter>
+          </WorkflowFooter>
         </form>
-      </DialogContent>
-    </Dialog>
+      </WorkflowContent>
+    </WorkflowDialog>
   );
 }
 
@@ -1794,7 +1805,7 @@ function ManageOrganizerRow({
       setBusy(false);
     }
   };
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const { confirm, dialog: confirmDialog } = useConfirm();
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
       {editing ? (
@@ -1849,36 +1860,23 @@ function ManageOrganizerRow({
               variant="destructive"
               size="sm"
               disabled={busy}
-              onClick={() => setConfirmDelete(true)}
+              onClick={() => {
+                void confirm({
+                  title: t("media.manage.deleteTitle", { name }),
+                  body: confirmDescription,
+                  action: t("common:actions.delete"),
+                  cancel: t("media.manage.keep"),
+                  destructive: true,
+                }).then((confirmed) => {
+                  if (confirmed) void run(onDelete);
+                });
+              }}
             >
               <Trash2 size={13} aria-hidden="true" />{" "}
               {t("common:actions.delete")}
             </Button>
           </span>
-          <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>
-                  {t("media.manage.deleteTitle", { name })}
-                </AlertDialogTitle>
-                <AlertDialogDescription>
-                  {confirmDescription}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>{t("media.manage.keep")}</AlertDialogCancel>
-                <AlertDialogAction
-                  disabled={busy}
-                  onClick={() => {
-                    setConfirmDelete(false);
-                    void run(onDelete);
-                  }}
-                >
-                  {t("common:actions.delete")}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          {confirmDialog}
         </>
       )}
       {error && <FieldError>{error}</FieldError>}
@@ -1886,7 +1884,8 @@ function ManageOrganizerRow({
   );
 }
 
-function ManageOrganizationDialog({
+export function ManageOrganizationDialog({
+  embedded = false,
   folders,
   collections,
   tags,
@@ -1895,6 +1894,7 @@ function ManageOrganizationDialog({
   onChanged,
   onClose,
 }: {
+  embedded?: boolean;
   folders: ContentFolder[];
   collections: ContentCollection[];
   tags: ContentTag[];
@@ -1975,17 +1975,21 @@ function ManageOrganizationDialog({
     },
   ];
   return (
-    <Dialog
+    <WorkflowDialog
+      embedded={embedded}
+      title={t("media.manage.title")}
       open={open}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-h-[85dvh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{t("media.manage.title")}</DialogTitle>
-          <DialogDescription>{t("media.manage.description")}</DialogDescription>
-        </DialogHeader>
+      <WorkflowContent className="max-h-[85dvh] overflow-y-auto">
+        <WorkflowHeader>
+          <WorkflowTitle>{t("media.manage.title")}</WorkflowTitle>
+          <WorkflowDescription>
+            {t("media.manage.description")}
+          </WorkflowDescription>
+        </WorkflowHeader>
         <div className="grid gap-5">
           {sections.map((section) => (
             <section key={section.title} className="grid gap-2">
@@ -2023,8 +2027,8 @@ function ManageOrganizationDialog({
             </section>
           ))}
         </div>
-      </DialogContent>
-    </Dialog>
+      </WorkflowContent>
+    </WorkflowDialog>
   );
 }
 
@@ -2072,6 +2076,30 @@ export function ContentOrganizer({
   const [managing, setManaging] = useState(false);
   const { t } = useTranslation(["content", "common"]);
   const [organizing, setOrganizing] = useState(false);
+  const openNativeWorkflow = useOpenNativeWorkflow();
+  const createOrganizer = (kind: OrganizerKind) => {
+    openNativeWorkflow(
+      {
+        path: presentationPath("media-organizer-create", kind),
+        title: t(organizerCopy[kind].titleKey),
+        size: "compact",
+      },
+      () => {
+        setCreating(kind);
+        setCreateOpen(true);
+      },
+    );
+  };
+  const manageOrganization = () => {
+    openNativeWorkflow(
+      {
+        path: presentationPath("media-organizer-manage"),
+        title: t("media.manage.title"),
+        size: "full",
+      },
+      () => setManaging(true),
+    );
+  };
   const [busy, setBusy] = useState(false);
   const reportError = (cause: unknown) =>
     toast.add({ title: apiErrorMessage(cause), type: "error" });
@@ -2123,8 +2151,8 @@ export function ContentOrganizer({
     }
   };
   // Renders inline into whatever action cluster the caller places it in: the
-  // zero-selection trigger belongs to the workspace band, while the dialogs
-  // and the fixed selection toolbar do not take part in layout.
+  // trigger and selection toolbar belong to the workspace band, while the
+  // dialogs are portalled.
   return (
     <>
       {!archiveMode &&
@@ -2132,79 +2160,78 @@ export function ContentOrganizer({
         (permissions.createFolders ||
           permissions.createCollections ||
           permissions.createTags) && (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<Button type="button" variant="outline" />}
-            >
-              <FolderPlus size={16} aria-hidden="true" />
-              {t("media.organize.organize")}
-              <ChevronDown size={14} aria-hidden="true" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="w-auto min-w-48"
-              aria-label={t("media.organize.sectionLabel")}
-            >
-              {permissions.createFolders && (
-                <DropdownMenuItem
-                  onClick={() => {
-                    setCreating("folder");
-                    setCreateOpen(true);
-                  }}
-                >
-                  <FolderPlus size={15} aria-hidden="true" />{" "}
-                  {t("media.organizer.folderTitle")}
-                </DropdownMenuItem>
-              )}
-              {permissions.createCollections && (
-                <DropdownMenuItem
-                  onClick={() => {
-                    setCreating("collection");
-                    setCreateOpen(true);
-                  }}
-                >
-                  <Library size={15} aria-hidden="true" />{" "}
-                  {t("media.organizer.collectionTitle")}
-                </DropdownMenuItem>
-              )}
-              {permissions.createTags && (
-                <DropdownMenuItem
-                  onClick={() => {
-                    setCreating("tag");
-                    setCreateOpen(true);
-                  }}
-                >
-                  <Tags size={15} aria-hidden="true" />{" "}
-                  {t("media.organizer.tagTitle")}
-                </DropdownMenuItem>
-              )}
-              {(folders.length > 0 ||
-                collections.length > 0 ||
-                tags.length > 0) && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => setManaging(true)}>
-                    <Pencil size={15} aria-hidden="true" />{" "}
-                    {t("media.organize.manage")}
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <ActionMenuButton
+            label={t("media.organize.sectionLabel")}
+            actions={[
+              {
+                actions: [
+                  ...(permissions.createFolders
+                    ? [
+                        {
+                          id: "folder",
+                          label: t("media.organizer.folderTitle"),
+                          icon: "folder",
+                          onSelect: () => createOrganizer("folder"),
+                        },
+                      ]
+                    : []),
+                  ...(permissions.createCollections
+                    ? [
+                        {
+                          id: "collection",
+                          label: t("media.organizer.collectionTitle"),
+                          icon: "collection",
+                          onSelect: () => createOrganizer("collection"),
+                        },
+                      ]
+                    : []),
+                  ...(permissions.createTags
+                    ? [
+                        {
+                          id: "tag",
+                          label: t("media.organizer.tagTitle"),
+                          icon: "tag",
+                          onSelect: () => createOrganizer("tag"),
+                        },
+                      ]
+                    : []),
+                ],
+              },
+              {
+                actions:
+                  folders.length > 0 ||
+                  collections.length > 0 ||
+                  tags.length > 0
+                    ? [
+                        {
+                          id: "manage",
+                          label: t("media.organize.manage"),
+                          icon: "rename",
+                          onSelect: manageOrganization,
+                        },
+                      ]
+                    : [],
+              },
+            ]}
+          >
+            <FolderPlus size={16} aria-hidden="true" />
+            {t("media.organize.organize")}
+            <ChevronDown size={14} aria-hidden="true" />
+          </ActionMenuButton>
         )}
       {assetIds.length > 0 && (
         <div
-          className="fixed bottom-4 left-1/2 z-30 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl border border-border bg-card shadow-lg"
+          className="w-full min-w-0 rounded-lg border border-border bg-card"
           role="toolbar"
           aria-label={t("picker.tray.selectedCount", {
             count: assetIds.length,
           })}
         >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
-            <strong className="flex-none text-sm font-medium">
+            <Badge variant="secondary" className="h-auto whitespace-normal">
               {t("picker.tray.selectedCount", { count: assetIds.length })}
-            </strong>
-            <span className="flex flex-none items-center gap-1">
+            </Badge>
+            <span className="flex min-w-0 flex-wrap items-center gap-1">
               <Button
                 type="button"
                 variant="ghost"
@@ -2217,7 +2244,7 @@ export function ContentOrganizer({
                 {t("media.organize.clear")}
               </Button>
             </span>
-            <span className="flex flex-none items-center gap-1">
+            <span className="flex min-w-0 flex-wrap items-center gap-1">
               {!archiveMode && (permissions.organize || permissions.tag) && (
                 <Button
                   type="button"
@@ -2248,16 +2275,26 @@ export function ContentOrganizer({
                 </Button>
               )}
               {archiveMode && permissions.remove && (
-                <Button
-                  type="button"
-                  variant="destructive"
+                <ActionMenuButton
+                  label={t("common:a11y.more")}
                   size="sm"
                   disabled={busy}
-                  onClick={() => void run(onDelete)}
+                  actions={[
+                    {
+                      actions: [
+                        {
+                          id: "delete",
+                          label: t("media.action.deletePermanently"),
+                          icon: "delete",
+                          role: "destructive",
+                          onSelect: () => void run(onDelete),
+                        },
+                      ],
+                    },
+                  ]}
                 >
-                  <Trash2 size={15} aria-hidden="true" />{" "}
-                  {t("media.action.deletePermanently")}
-                </Button>
+                  {t("common:a11y.more")} <ChevronDown aria-hidden="true" />
+                </ActionMenuButton>
               )}
             </span>
           </div>
@@ -2644,10 +2681,10 @@ export function useMediaAssetDetails({
   const queryClient = useQueryClient();
   const [name, setName] = useState(asset.name);
   const [description, setDescription] = useState(asset.description);
-  const [availableFrom, setAvailableFrom] = useState(
+  const [availableFrom, setAvailableFrom] = useState(() =>
     rfc3339ToLocalDateTime(asset.availableFrom),
   );
-  const [expiresAt, setExpiresAt] = useState(
+  const [expiresAt, setExpiresAt] = useState(() =>
     rfc3339ToLocalDateTime(asset.expiresAt),
   );
   const mutation = useMutation({

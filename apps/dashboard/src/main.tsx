@@ -1,8 +1,12 @@
 import "./lib/crypto-compat";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode } from "react";
+import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { RouterProvider, createBrowserRouter } from "react-router";
+import {
+  RouterProvider,
+  createBrowserRouter,
+  createHashRouter,
+} from "react-router";
 import "@tilecast/design-tokens/tokens.css";
 import { App } from "./App";
 import { AuthProvider } from "./auth/AuthProvider";
@@ -16,6 +20,10 @@ import "./styles/load-reveal.css";
 import "./styles/screens.css";
 import "./styles/data-sources.css";
 import "./styles/studio-density.css";
+import "./styles/overlay-accessibility.css";
+import "./styles/full-page-capture.css";
+import { observeVisualViewport } from "./lib/visualViewport";
+import { RootErrorElement } from "./components/RootErrorElement";
 import { DrawerIndentShell } from "./components/ui/drawer";
 import { TooltipProvider } from "./components/ui/tooltip";
 
@@ -26,11 +34,20 @@ const queryClient = new QueryClient({
 // A data router is used (instead of the <BrowserRouter> component) so descendant routes can use
 // navigation blocking (useBlocker) for unsaved-change protection. The whole app remains a single
 // splat route rendering <App/>, which continues to resolve studioRoutes via useRoutes.
-const router = createBrowserRouter([{ path: "*", element: <App /> }]);
+const createRouter = __PUBLIC_DEMO__ ? createHashRouter : createBrowserRouter;
+const router = createRouter([
+  { path: "*", element: <App />, errorElement: <RootErrorElement /> },
+]);
+
+function VisualViewportObserver() {
+  useEffect(() => observeVisualViewport(window), []);
+  return null;
+}
 
 function render() {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
+      <VisualViewportObserver />
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <TooltipProvider>

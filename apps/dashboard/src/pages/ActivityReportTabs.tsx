@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -21,6 +21,7 @@ import {
   ResourceLink,
   ResultBadge,
   TechnicalDetails,
+  UnverifiedBadge,
   useActivityCursor,
 } from "./ActivityShared";
 import {
@@ -177,10 +178,13 @@ export function ProofTab({
     };
   }, [screenSummary.data]);
 
-  useEffect(() => {
+  // A new filter set drops the open record; adjusted while rendering.
+  const [recordParamsKey, setRecordParamsKey] = useState(paramsKey);
+  if (paramsKey !== recordParamsKey) {
+    setRecordParamsKey(paramsKey);
     setSelectedRecord(null);
     setDetailsOpen(false);
-  }, [paramsKey]);
+  }
   // The shared drawer owns Escape handling; no local listener needed.
 
   if (query.isLoading) return <Loading />;
@@ -428,7 +432,10 @@ export function ProofTab({
                         : formatDuration(item.actualDurationMs)}
                     </TableCell>
                     <TableCell className="px-3 py-2">
-                      <ResultBadge value={item.result} />
+                      <span className="flex flex-wrap items-center gap-1">
+                        <ResultBadge value={item.result} />
+                        <UnverifiedBadge record={item} />
+                      </span>
                     </TableCell>
                     <TableCell className="px-3 py-2 text-muted-foreground">
                       <Button
@@ -461,7 +468,10 @@ export function ProofTab({
                 className="grid gap-1.5 rounded-xl border border-border p-3 text-sm"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <ResultBadge value={item.result} />
+                  <span className="flex flex-wrap items-center gap-1">
+                    <ResultBadge value={item.result} />
+                    <UnverifiedBadge record={item} />
+                  </span>
                   <time className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
                     {formatWhen(item.startedAt)}
                   </time>
@@ -649,6 +659,7 @@ function ProofDetailsDrawer({
     >
       <p className="flex flex-wrap items-center gap-2 text-sm">
         <ResultBadge value={record.result} />
+        <UnverifiedBadge record={record} />
         <span>
           {record.actualDurationMs == null
             ? t("proof.drawer.inProgress")

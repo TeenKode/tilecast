@@ -11,11 +11,22 @@ A **Cloudflare Tunnel** is a small program that runs next to Tilecast Server. It
 
 Tilecast doesn't require Cloudflare. Any reverse proxy that serves HTTPS and forwards WebSocket connections works too. Tilecast includes an optional Compose profile for Cloudflare Tunnel because it's a practical way to get HTTPS for a server behind a home or office router. The [reverse-proxy Compose example](https://github.com/gbyo/tilecast/blob/main/deploy/examples/compose.reverse-proxy.yml) is the alternative.
 
+:::note[Tilecast Managed]
+Tilecast Managed is in development. On a Managed installation, Studio can
+create the tunnel, its route, and the DNS record with a temporary
+Cloudflare API token, under **Settings** > **System** > **Network**. You
+can also create the tunnel yourself and paste its connector token. Studio
+checks the route before it keeps the change. See
+[Automatic Cloudflare setup](../../administration/system/#automatic-cloudflare-setup).
+The steps below are for a Container installation, where you manage the
+tunnel.
+:::
+
 ## Before you start
 
 - A Cloudflare account.
 - A domain name that you add to Cloudflare. A tunnel hostname is a name under a domain you control, such as `signage` under `example.org`. If you don't have a domain, register one first.
-- Tilecast Server's files on the host, with `deploy/docker/.env` created and a PostgreSQL password set. These are steps 1 and 2 of [Start Tilecast Server](../../installation/#start-tilecast-server). Stop before you start the containers; this guide starts them.
+- Tilecast Server's files on the host. Use the [installer](../../installation/#start-tilecast-server) with your planned HTTPS hostname (the Server starts on loopback), or follow the manual installation steps to create the Compose and environment files before starting the services.
 - A host that stays on. See [Choose where to run Tilecast Server](../choose-a-server/).
 
 ## Create the tunnel and hostname
@@ -37,28 +48,37 @@ Don't run the Docker command that Cloudflare shows. Tilecast's Compose file alre
 
 ## Set the Tilecast values
 
-Open `deploy/docker/.env` and set these three values. Keep the token private, and don't commit this file.
+Open the `.env` file beside `compose.yml` (in `~/tilecast` for installer deployments or `deploy/docker` for repository checkouts) and set these values. Keep the token private, and don't commit this file.
 
-```dotenv title="deploy/docker/.env"
+```dotenv title=".env"
 TILECAST_PUBLIC_URL=https://signage.example.org
 TILECAST_COOKIE_SECURE=true
+TILECAST_BIND_ADDRESS=127.0.0.1
 CLOUDFLARE_TUNNEL_TOKEN=paste-the-tunnel-token-here
 ```
 
 `TILECAST_PUBLIC_URL` must match the hostname you published, including `https://`. `TILECAST_COOKIE_SECURE=true` tells the browser to send the sign-in cookie only over HTTPS.
 
+Every visitor reaches Tilecast through the tunnel container. Set the bundled connector's service name so Tilecast trusts only its current address, even after Docker recreates it. Without trusted proxy handling, all visitors share one sign-in limit.
+
+```dotenv title=".env"
+TILECAST_TRUSTED_PROXY_SERVICE=cloudflared
+```
+
+Leave `TILECAST_TRUSTED_PROXIES` empty unless you have additional, explicitly trusted reverse proxies. Never trust the whole shared Compose subnet. If you migrate to Tilecast Managed, its adoption plan automatically replaces this setting with trust for the Managed tunnel connector.
+
 ## Start Tilecast with the tunnel
 
-Run the Compose file with the `tunnel` profile. This starts PostgreSQL, Tilecast Server, and the tunnel container.
+Change to the directory containing `compose.yml` and `.env`. Run Compose with the `tunnel` profile. This starts PostgreSQL, Tilecast Server, and the tunnel container.
 
-```sh title="Repository root · Start Tilecast with the tunnel"
-docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yml --profile tunnel pull
-docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yml --profile tunnel up -d
+```sh title="Start Tilecast with the tunnel"
+docker compose --profile tunnel pull
+docker compose --profile tunnel up -d
 ```
 
 The tunnel container starts after the server reports ready. In Cloudflare's **Tunnels** page, the tunnel's status changes to healthy once it connects.
 
-The profile runs the Cloudflare `cloudflared` image with `--no-autoupdate`. Compose still publishes the server's port 8080 on the host. If nothing on your local network should use it, block it with the host firewall.
+The profile runs the Cloudflare `cloudflared` image with `--no-autoupdate`. With the loopback binding above, the published HTTP port is reachable only on the host; the tunnel contacts the server on the private Compose network.
 
 ## Verify the tunnel
 
@@ -81,7 +101,7 @@ If the page doesn't load, check these in order: the tunnel shows as healthy in C
 
 Install the Player on each display, enter the hostname on it, and pair it as usual. LAN discovery doesn't advertise a tunnel hostname, so type the full address, for example `https://signage.example.org`.
 
-Follow [Install Tilecast Player on Android TV](../../players/install-android/) or [on Linux](../../players/install-linux/), then [Pair a display](../../players/pair-a-display/). The Linux installer command uses the same hostname, as in `curl -fsSL https://signage.example.org/install.sh | sudo bash`.
+Follow [Install Tilecast Player on Android TV](../../players/install-android/) or [Install Tilecast Edge](../../edge/install/), then [Pair a display](../../players/pair-a-display/). Use the HTTPS hostname for the signed Edge installer command shown in Studio.
 
 To confirm remote connectivity, pair one Player from a network other than the server's, then check that its status in **Screens** > **Fleet** becomes **Online**.
 
@@ -94,6 +114,15 @@ Don't protect the hostname that Players use with a Cloudflare Access policy that
 Tilecast does its own sign-in for Studio, with optional two-step verification. See [Sign-in security](../../administration/sign-in-security/).
 
 Cloudflare's other bot and security features can also affect Players. Cloudflare warns that [Bot Fight Mode](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/) can challenge API and mobile app traffic. If a Player can't connect and Cloudflare's security events show challenges for it, exclude this hostname from that rule.
+
+## Preserve Widget and Plugin frame downloads
+
+Players check the exact size and SHA-256 of downloaded frames.
+Tilecast asks reverse proxies not to transform these responses.
+If Studio reports `widget_frame_digest_invalid`, check whether Cloudflare is
+injecting scripts or rewriting HTML.
+
+In Cloudflare, create a [configuration rule](https://developers.cloudflare.com/rules/configuration-rules/) matching your Tilecast hostname and paths that start with `/api/v1/player/packages/` and end with `/frame`. Turn off Rocket Loader, Web Analytics (RUM), and HTML rewriting features for those paths. Leave the settings for your other pages unchanged. The Player retries the download automatically.
 
 ## Know the limits
 

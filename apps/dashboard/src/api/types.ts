@@ -32,6 +32,10 @@ export type ManagedUser = User & {
 
 export type AuthStatus = {
   setupRequired: boolean;
+  /** First-run setup needs the one-time code a Managed installer printed. */
+  setupCodeRequired?: boolean;
+  /** First-run restore from a Managed backup is offered. */
+  restoreAvailable?: boolean;
   authenticated: boolean;
   user?: User;
   /** Effective capabilities of the account's live role. */
@@ -52,6 +56,11 @@ export type AuthStatus = {
    * signed in as the sample Owner.
    */
   demoMode?: boolean;
+  /**
+   * The sign-in background while signed out: the built-in layered artwork,
+   * or an image that an administrator chose.
+   */
+  loginBackground?: "default" | "custom";
 };
 
 export type AuthMethod =
@@ -177,6 +186,8 @@ export type SetupInput = {
   ownerName: string;
   username: string;
   password: string;
+  timezone?: string;
+  setupCode?: string;
 };
 
 export type LoginInput = { username: string; password: string };
@@ -367,8 +378,8 @@ export type Screen = {
   updateDownloadedBytes?: number;
   updateExpectedBytes?: number;
   updateError?: string;
-  /** What the running player reported; absent for players that do not. */
-  playerFamily?: PlayerFamily;
+  /** What the running player reported. Future families remain distinct from absent values. */
+  playerFamily?: string;
   playerArchitecture?: string;
   screenWidth: number;
   screenHeight: number;
@@ -1142,6 +1153,27 @@ export type BackupRestorePlan = {
   components: BackupComponent[];
   identityMismatch: boolean;
   currentInstallationId: string;
+  /** Plugin secrets the archive holds and whether this server can read them. */
+  pluginSecrets?: {
+    requiredKekIds: string[];
+    missingKekIds: string[];
+    unreadable: {
+      pluginId: string;
+      ownerType: "organization" | "instance" | "screen";
+      settingKey: string;
+      kekId: string;
+      count: number;
+    }[];
+  };
+};
+/** The plugin secret key status: key IDs and counts, never key material. */
+export type PluginSecretStatus = {
+  currentKekId: string;
+  kekIds: string[];
+  exportAcknowledged: boolean;
+  secrets: number;
+  pendingMigration: number;
+  unreadable: number;
 };
 export type ScreenGroup = {
   id: string;
@@ -1280,7 +1312,40 @@ export type PluginSummary = {
   active: boolean;
   instanceCount: number;
   attention: PluginAttention[];
+  /** Outbound connections a Plugin Manifest API 3 plugin declares. */
+  connections?: PluginConnectionReview[];
+  /** Feeds a Plugin Manifest API 3 plugin publishes as Data Sources. */
+  feeds?: PluginFeedReview[];
+  /** Server events a Plugin Manifest API 3 plugin publishes and receives. */
+  events?: PluginEventReview;
+  webhooks?: PluginWebhookReview[];
+  /** Notification channels and Content Health checks the plugin provides. */
+  providers?: PluginProviderReview;
+  /** Server services a Plugin Manifest API 3 plugin declares. */
+  services?: PackageServiceGrant[];
+  /** Plugin capabilities a Plugin Manifest API 3 plugin declares. */
+  accessCapabilities?: PluginCapabilityReview[];
+  /** Custom roles that still hold a capability of a plugin not installed. */
+  capabilityHolders?: PluginCapabilityHolder[];
 };
+
+export type PluginCapabilityReview =
+  import("@tilecast/api-schema/generated/openapi").components["schemas"]["PluginCapabilityReview"];
+export type PluginCapabilityHolder =
+  import("@tilecast/api-schema/generated/openapi").components["schemas"]["PluginCapabilityHolder"];
+
+export type PluginEventReview =
+  import("@tilecast/api-schema/generated/openapi").components["schemas"]["PluginEventReview"];
+export type PluginProviderReview =
+  import("@tilecast/api-schema/generated/openapi").components["schemas"]["PluginProviderReview"];
+export type PluginWebhookReview =
+  import("@tilecast/api-schema/generated/openapi").components["schemas"]["PluginWebhookReview"];
+
+export type PluginFeedReview =
+  import("@tilecast/api-schema/generated/openapi").components["schemas"]["PluginFeedReview"];
+
+export type PluginConnectionReview =
+  import("@tilecast/api-schema/generated/openapi").components["schemas"]["PluginConnectionReview"];
 
 export type UnsupportedPluginInstallation = {
   pluginId: string;
@@ -1444,19 +1509,33 @@ export type PackageRuntime = {
  * entry is a request the host reviews before installation; nothing here
  * grants itself.
  */
+/**
+ * Where a service operation may run: `studio` acts for the signed-in person;
+ * `background` and `system` run without one, under the installation-wide
+ * access the grant approves. The vocabulary may grow, so Studio treats an
+ * unknown value as a string it does not describe.
+ */
+export type ServiceInvocationContext = string;
+
 export type PackageServiceOperation = {
   name: string;
   title: string;
   description: string;
   mutating: boolean;
+  contexts?: ServiceInvocationContext[];
 };
 
+/**
+ * One Server service grant with registry-resolved display metadata. Packages
+ * and Plugin Manifest API 3 plugins share this shape.
+ */
 export type PackageServiceGrant = {
   id: string;
   version: number;
   name: string;
   description: string;
   category: string;
+  contexts?: ServiceInvocationContext[];
   operations: PackageServiceOperation[];
 };
 
@@ -1467,6 +1546,42 @@ export type PackageCapabilities = {
   storage?: boolean;
   studioUI?: { entry: string };
   services?: PackageServiceGrant[];
+  connections?: PackageConnectionReview[];
+};
+
+/**
+ * One connection a manifest version 5 package declares: fixed HTTPS hosts,
+ * the methods it may send, and its bounds. Tilecast adds the credentials
+ * from the package's settings; package code never reads them.
+ */
+export type PackageConnectionReview = {
+  id: string;
+  title: string;
+  description?: string;
+  hosts: string[];
+  methods: ("GET" | "HEAD")[];
+  maxResponseBytes: number;
+  timeoutSeconds: number;
+};
+
+/**
+ * The organization settings fields of a manifest version 5 package, in the
+ * package profile of `@tilecast/config-schema`. The Server validated them
+ * when the package was installed.
+ */
+export type PackageSettings = {
+  organization: Record<string, unknown>[];
+};
+
+/** One Data Source that a manifest version 6 package publishes. */
+export type PackageFeed = {
+  id: string;
+  title: string;
+  description?: string;
+  /** The Data Source provider ID, `<package id>.<feed id>`. */
+  provider: string;
+  expectedRefreshSeconds: number;
+  fields: { key: string; label: string; type: string }[];
 };
 
 /** One declared package background job with the scheduler cursor. */
@@ -1519,6 +1634,8 @@ export type InstalledPackage = {
   contributions: PackageContribution[];
   runtime?: PackageRuntime;
   capabilities?: PackageCapabilities;
+  settings?: PackageSettings;
+  feeds?: PackageFeed[];
   source?: PackageSourceBinding;
 };
 
@@ -1551,6 +1668,8 @@ export type GitHubInstallReview = {
   }[];
   runtime?: PackageRuntime;
   capabilities?: PackageCapabilities;
+  settings?: PackageSettings;
+  feeds?: PackageFeed[];
   digest: string;
   registry: string;
   releaseTag: string;
@@ -1575,6 +1694,23 @@ export type PackageUpdateCheck = {
   upToDate: boolean;
   lastChecked: string;
   latest?: GitHubInstallReview;
+  /** What the update hands from the legacy managed presentation to a feed. */
+  adoption?: PackageAdoptionPlan;
+};
+
+/**
+ * The legacy managed presentation that an update hands to a feed. Applying
+ * the update needs the operator's confirmation; blocked names the screens
+ * whose Player cannot remove the feed's data when it expires.
+ */
+export type PackageAdoptionPlan = {
+  feed: string;
+  feedTitle: string;
+  dataSource: { id: string; name: string };
+  widget: { id: string; name: string };
+  playlist: { id: string; name: string };
+  uses: number;
+  blocked: string[];
 };
 
 export type PackageUpdateResult = {
@@ -1627,11 +1763,18 @@ export type PluginTargeting = {
   targetIds: string[];
 };
 
+/** A target kind that Studio can choose and a schedule request accepts. */
+export type ScheduleTargetType = "screen" | "group" | "location";
 export type ScheduleTarget = {
-  type: "screen" | "group";
+  type: ScheduleTargetType;
   id: string;
   name?: string;
 };
+/**
+ * A target of a saved schedule. The contract keeps `type` an open string so a
+ * new target kind stays additive for API clients.
+ */
+export type SavedScheduleTarget = components["schemas"]["ScheduleTarget"];
 export type DisplayControlAction = {
   type:
     | "display_power_on"
@@ -1665,9 +1808,10 @@ export type Schedule = {
   oneTimeEnd?: string;
   dailyStart?: string;
   dailyEnd?: string;
-  daysOfWeek: number[];
+  /** Weekdays for a weekly schedule; omitted for one-time schedules. */
+  daysOfWeek?: number[];
   displayAction?: DisplayControlAction;
-  targets: ScheduleTarget[];
+  targets: SavedScheduleTarget[];
   createdAt: string;
   updatedAt: string;
 };
@@ -1680,7 +1824,8 @@ export type ScheduleInput = Omit<
   | "specificity"
   | "createdAt"
   | "updatedAt"
->;
+  | "targets"
+> & { targets: ScheduleTarget[] };
 export type ScheduleList = {
   items: Schedule[];
   total: number;
@@ -1804,7 +1949,10 @@ export type UpdateDeploymentSelection = {
   releaseId: string;
   screenIds: string[];
   groupIds: string[];
+  allowUncached?: boolean;
 };
+export type UpdateRecommendation =
+  import("@tilecast/api-schema/generated/openapi").components["schemas"]["UpdateRecommendation"];
 export type UpdateDeploymentPreview =
   import("@tilecast/api-schema/generated/openapi").components["schemas"]["UpdateDeploymentPreview"];
 
@@ -1997,8 +2145,15 @@ export type Asset = {
   playlistUsage: number;
   // Identified playlists containing this asset. The list endpoint reports only the
   // playlistUsage count; the detail endpoint populates this so Studio can link through.
-  playlistsUsing?: { id: string; name: string }[];
-  layoutUsage: { id: string; name: string; published: boolean }[];
+  /** `plays`: playback uses the item; a tag playlist keeps it but does not. */
+  playlistsUsing?: { id: string; name: string; plays: boolean }[];
+  /** `plays`: the published revision contains the asset. */
+  layoutUsage: {
+    id: string;
+    name: string;
+    published: boolean;
+    plays: boolean;
+  }[];
   folderId?: string;
   tags: ContentTag[];
   collectionIds: string[];
@@ -2080,6 +2235,8 @@ export type LegacyDataSourceProvider =
 export type DataSourceProvider = LegacyDataSourceProvider | (string & {});
 
 export type ContentDefinitionField = {
+  /** API 3 plugin-only capability on the shared editor control. */
+  timePrecision?: "second";
   key: string;
   label: string;
   /** A Studio translation key for `label`; the literal text is the fallback. */
@@ -2106,7 +2263,15 @@ export type ContentDefinitionField = {
     | "media_asset"
     | "repeating_group"
     | "string_list"
-    | "font";
+    | "font"
+    | "time"
+    | "weekdays"
+    // Plugin Manifest API 3 only; a Widget schema never carries them.
+    | "secret"
+    | "connection"
+    | "playlist";
+  /** Plugin Manifest API 3 only: the field holds personal data. */
+  personal?: { retentionDays: number };
   required?: boolean;
   default?: unknown;
   minimum?: number;
@@ -2141,6 +2306,14 @@ export type ContentDefinitionField = {
     semanticRole?: string;
     legacyKeys?: string[];
     typeFallback?: boolean;
+    /**
+     * On a `data_source` control: what a source must offer before Studio
+     * suggests this Widget for it. Each entry is the key of a mapping control
+     * that needs a field, or a field key or semantic role of the source.
+     */
+    needs?: string[];
+    /** An integer stored in seconds that a person enters in whole minutes. */
+    inputUnit?: "minutes";
   };
   mediaTypes?: string[];
   /** Explicit allowed schemes for URL controls (otherwise http/https). */
@@ -2190,11 +2363,8 @@ export type WidgetDefinition = {
   description: string;
   category: string;
   icon: string;
-  /**
-   * Names the catalog preview drawn for this Widget. Unknown and missing names fall back
-   * to a generic preview, so a new definition never breaks the gallery.
-   */
-  thumbnail?: string;
+  /** A package Widget's gallery image, served from the verified package. */
+  galleryPreview?: { url: string; width: number; height: number };
   kind?: "widget" | "app";
   featured?: boolean;
   keywords?: string[];
@@ -2326,6 +2496,8 @@ export type WidgetPreset =
 export type WidgetInput = {
   provider: WidgetProvider;
   presetId?: WidgetPreset;
+  /** Destination for a new Widget. Existing Widgets are moved separately. */
+  folderId?: string;
   name: string;
   description: string;
   configuration:
@@ -2349,7 +2521,7 @@ export type DataSourceField = {
   currency?: string;
   /**
    * Optional semantic role from the shared vocabulary
-   * (docs/widgets-v2-authoring-and-first-wave.md §4).
+   * (docs/widget-authoring.md, Semantic field roles).
    */
   role?: string;
 };
@@ -2914,7 +3086,11 @@ export type NotificationDelivery = {
   eventKey: string;
   category: NotificationCategory;
   severity: "info" | "warning" | "error" | "critical";
-  channel: "email" | "webhook";
+  /**
+   * email, webhook, or plugin. A plugin delivery's target is
+   * <plugin id>:<channel id>. The contract may add channels.
+   */
+  channel: string;
   target: string;
   subject: string;
   status: "pending" | "sent" | "failed" | "cancelled";
@@ -3035,6 +3211,9 @@ export type ContentReviewItem = {
   authorName?: string;
   lastNote?: string;
   lastReviewedAt?: string;
+  /** The installed extension package that manages this playlist. */
+  packageId?: string;
+  packageName?: string;
 };
 
 export type ContentReviewQueue = {
@@ -3222,7 +3401,8 @@ export type CapabilityGroup =
   | "schedules"
   | "activity"
   | "plugins"
-  | "administration";
+  | "administration"
+  | "plugin";
 
 /** One entry of the server's closed capability vocabulary. */
 export type CapabilityDefinition = {
@@ -3235,6 +3415,15 @@ export type CapabilityDefinition = {
   delegable: boolean;
   /** Whether the signed-in account may put it in a custom role. */
   grantable: boolean;
+  /** The plugin that declares a plugin capability (group "plugin"). */
+  plugin?: string;
+  /** The plugin's name, for grouping in the role editor. */
+  pluginName?: string;
+  /** The plugin's own text for a plugin capability. */
+  title?: string;
+  description?: string;
+  /** False while the plugin that declares the key is not installed. */
+  active?: boolean;
 };
 
 export type Role = {
@@ -3243,6 +3432,16 @@ export type Role = {
   description: string;
   builtin: boolean;
   capabilities: string[];
+  /**
+   * Plugin capabilities the role holds whose plugin is not installed. They
+   * grant nothing, and saving the role keeps them.
+   */
+  inactiveCapabilities: string[];
+  /**
+   * Active plugin capabilities the role holds that grant nothing because a
+   * prerequisite is missing. The editor starts with them selected.
+   */
+  pendingCapabilities: string[];
   /** Active accounts on the role. */
   userCount: number;
   createdAt: string;

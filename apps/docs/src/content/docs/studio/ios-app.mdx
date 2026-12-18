@@ -5,7 +5,7 @@ description: Install the Tilecast app from the App Store, connect it to your Til
 
 import { Steps } from "@astrojs/starlight/components";
 
-The Tilecast app for iPhone and iPad shows your server's own Tilecast Studio with native navigation: tabs on iPhone, and a sidebar on iPad. It doesn't replace your server or work without one. Everything you do in the app happens on your Tilecast Server, the same as in a browser.
+Connect to your Tilecast Server to manage your screens and use Studio on your iPhone or iPad. The app uses tabs on iPhone and a sidebar on iPad.
 
 [Download Tilecast on the App Store](https://apps.apple.com/us/app/tilecast/id6817553078). The app needs iOS 26 or iPadOS 26 or later.
 
@@ -14,17 +14,52 @@ The Tilecast app for iPhone and iPad shows your server's own Tilecast Studio wit
 <Steps>
 
 1. Open the app and tap **Add Server**.
-2. Enter the address you use for Studio in a browser, such as `signage.example.org`. An address without `http://` or `https://` uses HTTPS.
-3. Sign in. The app opens your server's own sign-in page, so your password, passkey, and authenticator codes work as they do in a browser.
-4. Approve **Tilecast for iOS** when your server asks.
+2. Choose how to find your server.
+   - Tap **Find Nearby Servers**, allow Local Network access, and select your server’s address.
+   - In Studio on another device, open **Settings → System → Network → Add to Tilecast**. Tap **Scan QR Code** in the app. The code contains the Studio address only.
+   - Enter the address you use for Studio in a browser, such as `signage.example.org`, and tap **Continue**. A bare hostname uses HTTPS.
+3. Check the organization and address. Tap **Add** only if you recognize both.
+4. Sign in and approve **Tilecast for iOS** when your server asks.
 
 </Steps>
 
+If no server appears, check that [LAN discovery](../../administration/networking/#lan-discovery) is enabled or use the QR code or manual entry. A display pairing code won’t work here. You still need Local Network access to connect to a local server.
+
 You can add several Tilecast installations and switch between them. On iPhone, server controls are under **More**. On iPad, they're at the top of the sidebar.
+
+On iPad, use the sidebar button in the top tab bar to show the navigation beside Studio in portrait or landscape. Hide the sidebar to give Studio the full width again.
 
 Use HTTPS for a server you reach over the internet. Plain HTTP works only for a server on your local network, such as `http://192.0.2.10:8080`, and the app shows that the connection is not encrypted before you add it. To reach a local server, allow **Local Network** access for Tilecast when iOS asks. If you denied it, turn it on in **Settings** > **Privacy & Security** > **Local Network**.
 
 If your server uses a certificate from your organization's own certificate authority, install that authority's profile on the device, then turn on full trust for it in **Settings** > **General** > **About** > **Certificate Trust Settings**. The app never accepts an untrusted certificate.
+
+## Native screens
+
+On a current Tilecast Server, **Overview**, **Screens**, **Display Groups**, **Media**, **Playlists**, **Layouts**, and **Schedules** are native app screens. They appear as soon as you sign in, before Studio loads.
+
+- **Overview** starts with the same summary sentence as Studio, then how many screens are online, playing normally, and need attention. Tap a count to open **Screens** with that filter. Below it are the screens that need attention, quick actions, your favorite screens, what is on air, what changes next, availability, Player updates, recent activity, content health, and recommendations. An emergency or life-safety Takeover shows at the top while it runs. On a new Server, a checklist shows the setup steps that are left.
+- Quick actions are **Show Now**, **Upload Media**, **Pair Screen**, and **Open Fleet**. Each one shows only when your role allows it.
+- The availability chart shows the share of time your screens were available, impaired, down, or not reporting over 24 hours, 7 days, or 30 days. It needs permission to read Activity.
+- Tap **Customize Overview** (the sliders button) to reorder or hide sections, choose favorite screens and Display Groups, or restore the default layout. Touch and hold a screen anywhere in the app and choose **Add to Favorites** to add it. Your favorites show the latest screenshot of each screen. These choices stay on this device and are separate for each account and Server.
+- Tap the close button on a recommendation to dismiss it. It comes back when the screens it is about change. Problems in **Needs Attention** and **Content Health** can't be dismissed.
+- **Screens** lists every screen you can see. Search, filter by status, sort, and switch between list, grid, and (on iPad) table views. The grid shows each screen's latest screenshot and when it was taken. Screenshots refresh about once a minute while the grid is on screen and the app is open. Touch and hold a screen to see its status and open its actions, including **Watch Live**.
+- Open a screen to see its latest screenshot, what it plays, what its schedule expects, overrides, upcoming content, and incidents. **Show Now**, **Watch Live**, and **View Screenshot** are at the top. The command menus (**Playback**, **Display**, **Recovery**, **Player**, and **Maintenance**) hold the commands the screen's Player supports and your role allows. Commands that interrupt playback ask first. A command with a setting, such as **Set Volume** or **Identify**, opens a short form first.
+- **Manage Screen** opens **Player Settings** and **Change Default Content**. Player Settings shows each setting, where its value comes from, and when a change applies. Swipe a setting you changed, or tap **Reset**, to use the inherited value again. If someone else saved in the meantime, the app asks you to reload.
+- **Change Default Content** lists your playlists and Layouts. If the screen is in a Display Group that sets its content, the app tells you the change applies to the whole group and how many screens that is before it saves.
+- **Activity** on a screen or group lists the commands you sent and where each one is. A command is done when the Player reports it, not when the Server accepts it.
+- On iPhone, tap **Edit** in **Screens** to select several screens, then send one command to all of them. The app shows how many screens will receive it before you confirm.
+- Open a Display Group to start a Show Now, send a command to its screens, end a Show Now, open its screens, or change its **Player Settings**.
+- **Media** shows your images and videos as a grid or a list. Use the view options to show Widgets and websites, a folder, or the archive, and to change the sort order. Touch and hold an item to preview it, rename it, or move it to the archive.
+- Tap **Upload** in **Media** to add files from **Photo Library** or **Choose Files…**. They go into the folder you're viewing.
+- Media thumbnails show whether an item is still processing, failed to process, or is archived.
+- Open a media item to see its details, its processing state, and the playlists and Layouts that use it. Tap a playlist or Layout to open it in Studio.
+- **Playlists**, **Layouts**, and **Schedules** list your content with search. Open one to see what it contains, whether it has unpublished changes, and the screens that play it. Touch and hold an item to publish its draft, duplicate it, or turn a schedule on or off.
+- Tap **Edit in Studio** to open the editor. When you go back, the app shows your changes. If your organization reviews changes, **Publish** submits the draft for review.
+- Tap **Open in Studio** to edit a screen or group, to organize media into folders, tags, and collections, or to do anything the native screens don't offer.
+
+With a hardware keyboard on iPad, the **Actions** menu lists the actions for what you selected.
+
+Every other destination opens Studio inside the app. Your Tilecast role decides what each screen shows and which actions it offers; the Server checks every action. With an older Tilecast Server, the app opens Studio for every destination, as before.
 
 ## What the app adds
 
@@ -32,7 +67,12 @@ Every Studio page works in the app, including pages from plugins. When your serv
 
 - **Scan QR code** when you [pair a display](../../players/pair-a-display/), instead of typing the six-character code.
 - Uploading media from **Photo Library** or **Choose Files…** when you select **Choose files** in Media. This needs a current Tilecast Server.
+- Saving settings exports, backups, and Activity CSV reports through the system share sheet (choose **Save to Files**). This needs a current Tilecast app and Server. Imported backups with names incompatible with the app are saved with a generated `.tar` filename; the original Server archive stays unchanged.
 - Sharing, haptics, and maps through the system's own controls.
+- Choosing a playlist or Layout, for example for a Layout zone, a schedule, or a campaign, in a native sheet with **Cancel** and a confirm button. Choosing media for a Layout, Quick Present, or a Widget field, and choosing a data source for a Layout binding or a Widget field, work the same way. You can upload media from the media sheet. This needs a current Tilecast app and Server.
+- Opening a **More** or three-dot actions menu on iPhone in a native sheet that slides up over the tab bar. This needs a current Tilecast app and Server.
+
+If a media detail sheet fails to load, tap **Retry**.
 
 ## Sign out or revoke access
 
@@ -43,8 +83,9 @@ The app appears as **Tilecast for iOS** under **Authorized operators** in **My A
 ## Known limits
 
 - Layout and Playlist previews that open in a new window don't open in the app. Use Studio in a browser for those.
-- Downloads, such as a settings export, aren't available in the app.
+- Other downloads that open as attachments are not available in the app. Use Studio in a browser for those. An explicit native file export is limited to 8 GiB and requires the app to remain open.
 - Media uploads continue only while the app is open.
 - On iPad, the app uses one window.
+- A change you make in Studio appears in the native screens at their next refresh, within 30 seconds. Pull down to refresh at once.
 
 The app is open source like the rest of Tilecast. To build it from source or change it, see [iOS app development](../../developers/ios-app/).

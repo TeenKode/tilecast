@@ -128,7 +128,8 @@ export function upcomingChanges(
       continue;
     }
     const start = dailyTimeSeconds(schedule.dailyStart);
-    if (!Number.isFinite(start) || schedule.daysOfWeek.length === 0) continue;
+    const days = schedule.daysOfWeek ?? [];
+    if (!Number.isFinite(start) || days.length === 0) continue;
     const end = dailyTimeSeconds(schedule.dailyEnd);
     const hasEnd = Number.isFinite(end);
     const timeZone = safeZone(schedule.timezone, defaultTimezone);
@@ -139,7 +140,7 @@ export function upcomingChanges(
     // ends today.
     for (let offset = -1; offset <= LOOKAHEAD_DAYS; offset += 1) {
       const day = addDays(today, offset);
-      if (!schedule.daysOfWeek.includes(weekday(day))) continue;
+      if (!days.includes(weekday(day))) continue;
       const date = isoDate(day);
       if (schedule.startDate && date < schedule.startDate) continue;
       if (schedule.endDate && date > schedule.endDate) continue;

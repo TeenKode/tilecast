@@ -48,6 +48,11 @@ and respects the reader's time.
 - Don't call a procedure easy, simple, quick, or obvious. It may not be for the
   person reading it.
 - Don't praise Tilecast. Describe what it does and let the reader decide.
+- Don't manufacture a problem, hypothetical frustration, or forced contrast to
+  explain why a feature exists. Describe the feature directly. Use examples to
+  explain behavior or help the reader complete a task.
+- State what the reader can do and what the system does. Keep warnings and limits
+  that affect the task; omit disclaimers about unrelated features.
 
 ### Words and patterns to avoid
 
@@ -204,10 +209,8 @@ import { Steps } from "@astrojs/starlight/components";
   is short.
 - A page banner (`banner:` frontmatter) is for a meaningful temporary notice
   such as a breaking upgrade requirement or deprecated functionality. Don't
-  add a banner to announce the docs themselves. The Tilecast Edge preview
-  banner is applied to the whole Edge section by `src/route-middleware.mjs`;
-  add a page-level caution there only when that page has an additional,
-  specific risk or limitation.
+  add a banner to announce the docs themselves. Use a page-level caution
+  only for a specific risk or limitation.
 
 ## Tutorials and quickstarts
 

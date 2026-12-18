@@ -49,7 +49,9 @@ func TestPredicatesAreSelfContained(t *testing.T) {
 		"schedule": access.ScheduleSQL("sch", "$1"),
 		"takeover": access.TakeoverSQL("t.id", "$1"),
 		"location": access.LocationVisibleSQL("l", "$1"),
+		"target":   access.LocationTargetSQL("l", "$1"),
 		"pairing":  access.PairingCodeSQL("p", "$1"),
+		"incident": access.IncidentSQL("i", "$1"),
 	} {
 		sql = strings.TrimSpace(sql)
 		if !strings.HasPrefix(sql, "(") && !strings.HasPrefix(sql, "EXISTS") || !strings.HasSuffix(sql, ")") {

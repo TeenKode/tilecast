@@ -6,8 +6,7 @@ Windows 10 and Windows 11, x64 and ARM64.
 
 Player Core owns pairing, the server link, configuration, manifests,
 selection, scheduling, offline activation, commands, Activity, and
-telemetry policy. The Player Runtime owns presentation. This document
-covers only the behavior that must touch Windows.
+telemetry policy. The Player Runtime owns presentation. This document covers Windows-specific behavior.
 
 For physical proof, see `tilecast-windows-qualification.md`. For the
 release contract, see `player-updates.md`. For the pairing and device
@@ -64,10 +63,15 @@ so the Player cannot cancel a file dialog from a remote page: do not
 assign pages with file inputs to Windows screens. See
 `website-content.md` for the cross-engine browsing-data contract.
 
-The trusted Runtime view intercepts every resource request. It serves only
+The trusted Runtime view requires WebView2 request interception for all
+sources, including cross-origin frames. It waits for the document guard
+before navigation and removes WebView2 messaging from child documents.
+Only the top-level Runtime has a native message listener. The view serves only
 packaged Runtime files and authorized media or frame grants. Other requests
 receive a refusal. A child frame may make one initial navigation to a live
-frame grant. Later navigation is refused before a request is sent.
+frame grant. The navigation guard cancels later navigation. The request
+filter also refuses network requests that start before cancellation.
+Only the weakened controls in the security test can reach its listener.
 The host bootstrap runs only in the exact top-level Runtime document.
 Frame code receives no Runtime or native bridge.
 
@@ -77,12 +81,12 @@ Plugin state can stage an independent frame grant set in the current
 presentation generation. Successful delivery commits that set; failed delivery
 retains the previous set. Unchanged grants are reused. Removed plugin grants
 drain without changing presentation media or Widget grants.
-This delivery path does not establish physical sandbox qualification.
-Windows does not report `plugin.external-runtime@1` and does not set
-`externalPluginFrames` in its Runtime host. Real WebView2 qualification must
-pass first. See the support matrix in
-[external Player plugins](external-player-plugins.md).
-The generic plugin execution capability must stay absent until qualification.
+Windows reports `plugin.external-runtime@1` and sets `externalPluginFrames` in
+its Runtime host. The shared extension security corpus runs both frame kinds
+through this delivery path in WebView2. See the support matrix in
+[external Player plugins](external-player-plugins.md). A Windows 10 run is a
+hardware qualification step that remains, because no hosted Windows 10 runner
+exists.
 
 The WebView2 conformance engine runs the shared Runtime fixture
 corpus through this exact production path and compares it with the
@@ -213,11 +217,23 @@ upscaling, and encodes the smallest JPEG that fits the byte budget.
 The quality ladder runs first. Smaller dimensions run second. A frame
 that cannot fit fails as invalid.
 
-One capture runs at a time across preview and Watch Live. Protected
-states produce no image. Setup, pairing, safe mode, and an empty
-stage stay protected. A failed Watch Live capture drops its frame. It
+One JPEG capture runs at a time across preview and MJPEG Watch Live.
+For H.264, the host keeps a separate capture session and Media Foundation
+encoder on a blocking thread while Core holds the lease. The frame pool
+changes size when the window changes size. The encoder converts BGRA to
+NV12 and encodes at the negotiated profile.
+
+Protected states produce no image. Setup, pairing, safe mode, and an empty
+stage stay protected. The H.264 worker checks protection before and after
+capture and encoding. A failed Watch Live capture drops its frame. It
 never suspends anything. Repeated preview failures suspend previews
 under Core health policy while Studio sees `unavailable`.
+
+The Player tests each supported H.264 profile with the profile's dimensions,
+frame rate, and bitrate. Only a hardware encoder can advertise `h264-720p15`.
+The Player does not advertise `h264-720p30`.
+The Player advertises `mjpeg-360p8` before the probe completes and if no
+H.264 encoder passes. See [Watch Live](live-streaming.md) for the contract.
 
 Physical proof that host layers appear in captures is qualification
 item 15. If child views do not appear correctly, that evidence moves

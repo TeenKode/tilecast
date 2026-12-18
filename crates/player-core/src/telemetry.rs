@@ -35,6 +35,12 @@ struct Interval {
 #[derive(Debug, Serialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TelemetryGauges {
+    // Captured when the sample is queued, not when its offline delivery runs.
+    // The client transfers these into optional HTTP headers for older Servers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub player_family: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub player_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_item_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -70,6 +76,16 @@ pub struct TelemetryGauges {
     pub display_resolution: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_refresh_hz: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_link_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wifi_signal_dbm: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wifi_link_speed_mbps: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery_percent: Option<i32>,
 }
 
 /// One second of observation.
@@ -217,6 +233,8 @@ mod tests {
         async fn gauges(&self, observed_at: Timestamp) -> TelemetryGauges {
             self.0.fetch_add(1, Ordering::Relaxed);
             TelemetryGauges {
+                player_family: Some("edge".into()),
+                player_version: Some("1.5.0".into()),
                 current_item_id: Some("item".into()),
                 item_started_at: Some(observed_at),
                 renderer_state: Some("healthy".into()),
@@ -281,7 +299,7 @@ mod tests {
         assert_eq!(
             value,
             serde_json::json!({"observedAt":"2026-10-04T12:01:00Z",
-            "currentItemId":"item","itemStartedAt":"2026-10-04T12:01:00Z","rendererState":"healthy","cacheUsedBytes":4096,
+            "playerFamily":"edge","playerVersion":"1.5.0","currentItemId":"item","itemStartedAt":"2026-10-04T12:01:00Z","rendererState":"healthy","cacheUsedBytes":4096,
             "interval":{"seconds":60,"connectedSeconds":0,"disconnectedSeconds":60,"healthyPlaybackSeconds":60,
                 "stalledPlaybackSeconds":0,"socketReconnectCount":0,"rendererCrashCount":0}})
         );

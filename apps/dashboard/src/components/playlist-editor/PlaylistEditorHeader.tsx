@@ -2,26 +2,14 @@ import {
   CircleCheck,
   CircleDashed,
   CircleDot,
-  Copy,
   ExternalLink,
-  History,
-  MoreHorizontal,
   Send,
-  Settings2,
-  Trash2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Playlist } from "../../api/types";
+import { ActionMenuButton } from "../studio/ActionMenu";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../ui/dropdown-menu";
 import { Spinner } from "../ui/spinner";
 import { playlistDurationLabel } from "./playlistEditorModel";
 
@@ -61,6 +49,10 @@ export function PlaylistEditorHeader({
   canSubmit,
   canPublish,
   publishPending,
+  savingDraft,
+  unsavedDetails,
+  unsavedDetailsLabel,
+  onResolveDetails,
   onPreview,
   onPublish,
   onOpenHistory,
@@ -75,6 +67,10 @@ export function PlaylistEditorHeader({
   canSubmit: boolean;
   canPublish: boolean;
   publishPending: boolean;
+  savingDraft: boolean;
+  unsavedDetails: boolean;
+  unsavedDetailsLabel: string;
+  onResolveDetails: () => void;
   onPreview: () => void;
   onPublish: () => void;
   onOpenHistory: () => void;
@@ -106,6 +102,19 @@ export function PlaylistEditorHeader({
         </div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {savingDraft ? (
+          <span
+            role="status"
+            className="flex items-center gap-1.5 text-sm text-muted-foreground"
+          >
+            <Spinner aria-hidden="true" />
+            {t("inspector.saving")}
+          </span>
+        ) : unsavedDetails ? (
+          <Button type="button" variant="secondary" onClick={onResolveDetails}>
+            {unsavedDetailsLabel}
+          </Button>
+        ) : null}
         <Button type="button" variant="outline" onClick={onPreview}>
           <ExternalLink aria-hidden="true" />
           {t("header.preview")}
@@ -113,7 +122,12 @@ export function PlaylistEditorHeader({
         {canSubmit && (
           <Button
             type="button"
-            disabled={state === "published" || publishPending}
+            disabled={
+              state === "published" ||
+              publishPending ||
+              savingDraft ||
+              unsavedDetails
+            }
             aria-busy={publishPending || undefined}
             onClick={onPublish}
           >
@@ -125,53 +139,50 @@ export function PlaylistEditorHeader({
             {canPublish ? t("header.publish") : t("header.submitReview")}
           </Button>
         )}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label={t("header.moreActions")}
-              />
-            }
-          >
-            <MoreHorizontal aria-hidden="true" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="min-w-48"
-            aria-label={t("header.actionsMenu")}
-          >
-            <DropdownMenuGroup>
-              <DropdownMenuItem onClick={onOpenDetails}>
-                <Settings2 aria-hidden="true" />
-                {t("header.details")}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onOpenHistory}>
-                <History aria-hidden="true" />
-                {t("header.history")}
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-            {canManage && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuGroup>
-                  <DropdownMenuItem onClick={onDuplicate}>
-                    <Copy aria-hidden="true" />
-                    {t("header.menu.duplicate")}
-                  </DropdownMenuItem>
-                  {canDelete && (
-                    <DropdownMenuItem variant="destructive" onClick={onDelete}>
-                      <Trash2 aria-hidden="true" />
-                      {t("header.menu.delete")}
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuGroup>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ActionMenuButton
+          label={t("header.moreActions")}
+          actions={[
+            {
+              actions: [
+                {
+                  id: "details",
+                  label: t("header.details"),
+                  icon: "details",
+                  onSelect: onOpenDetails,
+                },
+                {
+                  id: "history",
+                  label: t("header.history"),
+                  icon: "history",
+                  onSelect: onOpenHistory,
+                },
+              ],
+            },
+            {
+              actions: canManage
+                ? [
+                    {
+                      id: "duplicate",
+                      label: t("header.menu.duplicate"),
+                      icon: "duplicate",
+                      onSelect: onDuplicate,
+                    },
+                    ...(canDelete
+                      ? [
+                          {
+                            id: "delete",
+                            label: t("header.menu.delete"),
+                            icon: "delete",
+                            role: "destructive" as const,
+                            onSelect: onDelete,
+                          },
+                        ]
+                      : []),
+                  ]
+                : [],
+            },
+          ]}
+        />
       </div>
     </header>
   );

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sync-github-wiki
@@ -18,6 +18,12 @@ concurrency:
 
 jobs:
   sync:
+    # A fork main sync must never silently replace its separately maintained wiki.
+    if: >-
+      github.repository == 'gbyo/tilecast' ||
+      (github.repository == 'TeenKode/tilecast' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

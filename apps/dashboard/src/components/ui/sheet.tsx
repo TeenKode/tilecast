@@ -4,6 +4,7 @@ import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
+import { GrowNativePresentation } from "@/native-presentation/presentationContext";
 import { XIcon } from "lucide-react";
 
 function Sheet({ ...props }: SheetPrimitive.Root.Props) {
@@ -63,13 +64,15 @@ function SheetContent({
       <SheetPrimitive.Popup
         data-slot="sheet-content"
         data-side={logicalSide}
+        data-has-close={showCloseButton || undefined}
         className={cn(
-          "fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0",
+          "group/sheet-content fixed z-50 flex max-h-dvh flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0",
           placementClass,
           className,
         )}
         {...props}
       >
+        <GrowNativePresentation />
         {children}
         {showCloseButton && (
           <SheetPrimitive.Close
@@ -95,7 +98,10 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-header"
-      className={cn("flex flex-col gap-0.5 p-4", className)}
+      className={cn(
+        "flex min-w-0 flex-col gap-0.5 p-4 group-data-[has-close=true]/sheet-content:pe-12 any-pointer-coarse:group-data-[has-close=true]/sheet-content:pe-16",
+        className,
+      )}
       {...props}
     />
   );

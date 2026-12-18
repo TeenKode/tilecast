@@ -100,17 +100,13 @@ fn validator(digest: &Sha256Digest) -> String {
     format!("\"sha256-{}\"", digest.to_hex())
 }
 
-fn content_range_start(value: &str) -> Option<u64> {
-    value.strip_prefix("bytes ")?.split('-').next()?.parse().ok()
-}
-
 /// Parses `bytes <start>-<end>/<total>` exactly. Anything else (unit
 /// changes, `*` lengths, suffix ranges) is unusable as evidence.
 fn content_range_exact(value: &str) -> Option<(u64, u64, u64)> {
     let rest = value.strip_prefix("bytes ")?;
     let (range, total) = rest.split_once('/')?;
     let (start, end) = range.split_once('-')?;
-    if start.is_empty() || end.is_empty() || total.is_empty() {
+    if [start, end, total].into_iter().any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit())) {
         return None;
     }
     Some((start.parse().ok()?, end.parse().ok()?, total.parse().ok()?))
@@ -172,14 +168,19 @@ impl BlobSource for OriginBlobSource {
         let start = match status {
             200 => 0,
             206 => {
-                let start = response
+                // The requested offset alone does not identify this object or
+                // make the server's prefix safe to append to the local partial.
+                let (start, end, total) = response
                     .headers()
                     .get(reqwest::header::CONTENT_RANGE)
                     .and_then(|v| v.to_str().ok())
-                    .and_then(content_range_start)
+                    .and_then(content_range_exact)
                     .ok_or_else(|| SourceError::Fatal("206 without a usable Content-Range".into()))?;
-                if start != offset {
-                    return Err(SourceError::Fatal("range started at the wrong offset".into()));
+                if offset == 0 || start != offset || end < start || end >= total || total != size {
+                    return Err(SourceError::Fatal("range does not match the resumed object".into()));
+                }
+                if response.content_length().is_some_and(|length| length != end - start + 1) {
+                    return Err(SourceError::Fatal("range length does not match its response".into()));
                 }
                 start
             }
@@ -204,8 +205,7 @@ mod tests {
 
     #[test]
     fn content_range_parsing() {
-        assert_eq!(content_range_start("bytes 100-199/200"), Some(100));
-        assert_eq!(content_range_start("items 1-2/3"), None);
+        assert_eq!(content_range_exact("bytes +2-5/100"), None);
         assert_eq!(content_range_exact("bytes 2-5/100"), Some((2, 5, 100)));
         assert_eq!(content_range_exact("bytes 2-/100"), None);
         assert_eq!(content_range_exact("bytes 2-5/*"), None);
@@ -340,6 +340,37 @@ mod tests {
 
     fn tag() -> String {
         format!("\"sha256-{}\"", digest().to_hex())
+    }
+
+    #[tokio::test]
+    async fn complete_resume_metadata_matches_expected_object_before_exposing_bytes() {
+        for (offset, header) in [
+            (0, "bytes 0-3/8"),
+            (4, "bytes 4-3/8"),
+            (4, "bytes 4-8/8"),
+            (4, "bytes 4-7/9"),
+            (4, "bytes 3-6/8"),
+            (4, "bytes 4-7/*"),
+            (4, "bytes 4-6/8"),
+            (4, "bytes 4-tail"),
+        ] {
+            let (url, _, task) = serving(Script::ok(header, &tag(), b"efgh")).await;
+            let source = source_for(&url).await;
+            assert!(matches!(source.open(&digest(), 8, offset).await, Err(SourceError::Fatal(_))), "{header}");
+            task.abort();
+        }
+        let (url, mock, task) = serving(Script::ok("bytes 4-7/8", &tag(), b"efgh")).await;
+        let source = source_for(&url).await;
+        let mut opened = source.open(&digest(), 8, 4).await.unwrap();
+        assert_eq!(opened.start, 4);
+        assert_eq!(opened.total_length, Some(8));
+        let mut bytes = Vec::new();
+        while let Some(chunk) = opened.body.next().await {
+            bytes.extend_from_slice(&chunk.unwrap());
+        }
+        assert_eq!(bytes, b"efgh");
+        assert_eq!(mock.seen.lock().unwrap()[0].0.as_deref(), Some("bytes=4-"));
+        task.abort();
     }
 
     #[tokio::test]

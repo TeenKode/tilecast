@@ -8,13 +8,13 @@ import { apiErrorMessage } from "../../i18n";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../../components/ui/dialog";
+  WorkflowDialog,
+  WorkflowContent,
+  WorkflowDescription,
+  WorkflowFooter,
+  WorkflowHeader,
+  WorkflowTitle,
+} from "@/native-presentation/WorkflowDialog";
 import { Checkbox } from "../../components/ui/checkbox";
 import {
   Field,
@@ -34,6 +34,7 @@ import { screenQueries } from "../../data/screens";
  * save keeps the dialog open with what the person typed.
  */
 export function DisplayGroupDialog({
+  embedded = false,
   group,
   open,
   onOpenChange,
@@ -41,6 +42,7 @@ export function DisplayGroupDialog({
 }: {
   /** Omit to create a group. */
   group?: ScreenGroup;
+  embedded?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved?: (group: ScreenGroup) => void;
@@ -53,6 +55,7 @@ export function DisplayGroupDialog({
   const [name, setName] = useState(group?.name ?? "");
   const [description, setDescription] = useState(group?.description ?? "");
   const [screenIds, setScreenIds] = useState<string[]>([]);
+  const selectedScreenIds = new Set(screenIds);
   // An empty group has no anchor in restricted screen access, so a
   // restricted operator names the first screens with the group. The server
   // creates both in one transaction and refuses an empty group.
@@ -77,7 +80,7 @@ export function DisplayGroupDialog({
         type: "success",
       });
       await client.invalidateQueries({ queryKey: ["screen-groups"] });
-      onOpenChange(false);
+      if (!embedded || !onSaved) onOpenChange(false);
       onSaved?.(saved);
     },
     onError: () =>
@@ -88,13 +91,18 @@ export function DisplayGroupDialog({
   });
 
   return (
-    <Dialog
+    <WorkflowDialog
+      embedded={embedded}
+      title={t(
+        editing ? "groups.dialog.editTitle" : "groups.dialog.createTitle",
+      )}
+      busy={save.isPending}
       open={open}
       onOpenChange={(next) => {
         if (!save.isPending) onOpenChange(next);
       }}
     >
-      <DialogContent>
+      <WorkflowContent>
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -105,22 +113,22 @@ export function DisplayGroupDialog({
               });
           }}
         >
-          <DialogHeader>
-            <DialogTitle>
+          <WorkflowHeader>
+            <WorkflowTitle>
               {t(
                 editing
                   ? "groups.dialog.editTitle"
                   : "groups.dialog.createTitle",
               )}
-            </DialogTitle>
-            <DialogDescription>
+            </WorkflowTitle>
+            <WorkflowDescription>
               {t(
                 editing
                   ? "groups.dialog.editDescription"
                   : "groups.dialog.createDescription",
               )}
-            </DialogDescription>
-          </DialogHeader>
+            </WorkflowDescription>
+          </WorkflowHeader>
           <div className="grid gap-4 py-4">
             <Field>
               <FieldLabel htmlFor="group-name">
@@ -175,7 +183,7 @@ export function DisplayGroupDialog({
                         >
                           <Checkbox
                             id={id}
-                            checked={screenIds.includes(screen.id)}
+                            checked={selectedScreenIds.has(screen.id)}
                             onCheckedChange={(checked) =>
                               setScreenIds((current) =>
                                 checked === true
@@ -200,7 +208,7 @@ export function DisplayGroupDialog({
               <AlertDescription>{apiErrorMessage(save.error)}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
+          <WorkflowFooter>
             <Button
               variant="outline"
               type="button"
@@ -225,9 +233,9 @@ export function DisplayGroupDialog({
                       : "groups.dialog.createAction",
                   )}
             </Button>
-          </DialogFooter>
+          </WorkflowFooter>
         </form>
-      </DialogContent>
-    </Dialog>
+      </WorkflowContent>
+    </WorkflowDialog>
   );
 }

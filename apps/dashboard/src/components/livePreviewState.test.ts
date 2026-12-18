@@ -6,6 +6,8 @@ import {
   previewAge,
   previewRailPhase,
   previewRailState,
+  previewUnavailableMessage,
+  rendererStartupFailure,
 } from "./livePreviewState";
 
 const screen = { status: "online" } as Screen;
@@ -55,6 +57,33 @@ describe("livePreviewState", () => {
         imageAvailable: false,
       }),
     ).toBe("capture-error");
+  });
+
+  it("shows a Browser Player with capture off as unavailable, not failed", () => {
+    expect(
+      livePreviewState(screen, {
+        ...preview,
+        status: "capture_error",
+        imageAvailable: false,
+        captureFailureStatus: "capture_not_authorized",
+      }),
+    ).toBe("unavailable");
+    expect(previewUnavailableMessage("capture_not_authorized")).toBe(
+      "Capture is off on this Browser Player.",
+    );
+  });
+});
+
+describe("rendererStartupFailure", () => {
+  it("recognizes startup errors without reflecting unknown player text", () => {
+    expect(rendererStartupFailure("drm_display_unavailable")).toBe(
+      "drm_display_unavailable",
+    );
+    expect(rendererStartupFailure("renderer_startup_failed")).toBe(
+      "renderer_startup_failed",
+    );
+    expect(rendererStartupFailure("sensitive_admin")).toBeUndefined();
+    expect(rendererStartupFailure("unexpected error")).toBeUndefined();
   });
 });
 

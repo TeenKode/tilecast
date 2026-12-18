@@ -1,6 +1,11 @@
 import {
+  presentationPath,
+  useOpenNativeWorkflow,
+} from "@/native-presentation/openNativePresentation";
+import {
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import {
@@ -62,6 +67,10 @@ import { Skeleton } from "../components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { PlaylistCreateDialog } from "../components/playlist-editor/PlaylistCreateDialog";
 import { hasCapability } from "../auth/capabilities";
+import {
+  ManagedPresentation,
+  ManagedPresentationError,
+} from "../components/ManagedPresentation";
 
 export type { PlaylistPreviewItem } from "../api/types";
 
@@ -214,14 +223,19 @@ function playlistStatus(playlist: PlaylistLibraryItem, t: PlaylistsT): string {
 }
 
 export function PlaylistLibraryPage() {
-  const { t } = useTranslation(["playlists", "common"]);
+  const { t } = useTranslation(["playlists", "common", "schedules"]);
   const formatLocale = useFormatLocale();
   const auth = useAuth();
   const csrf = auth.status?.csrfToken ?? "";
   const canManage = hasCapability(auth.status, "playlist.edit");
+  const canSchedule =
+    hasCapability(auth.status, "schedule.read") &&
+    hasCapability(auth.status, "schedule.edit");
   const navigate = useNavigate();
   const client = useQueryClient();
   const { confirm, dialog } = useConfirm();
+  const { t: tScreens } = useTranslation("screens");
+  const { t: tContent } = useTranslation("content");
   const duplicate = useMutation({
     mutationFn: (id: string) => api.duplicatePlaylist(id, csrf),
     onSuccess: (created) => {
@@ -263,6 +277,19 @@ export function PlaylistLibraryPage() {
           icon: canManage ? "edit" : "open",
           onSelect: () => void navigate(`/playlists/${playlist.id}`),
         },
+        ...(hasCapability(auth.status, "screen.manage")
+          ? [
+              {
+                id: "assign-content",
+                label: tScreens("grid.assignContent"),
+                icon: "screens",
+                onSelect: () =>
+                  void navigate(
+                    `/screens/bulk?playlist=${encodeURIComponent(playlist.id)}`,
+                  ),
+              },
+            ]
+          : []),
         ...(canManage
           ? [
               {
@@ -275,6 +302,21 @@ export function PlaylistLibraryPage() {
             ]
           : []),
       ],
+    },
+    {
+      actions: canSchedule
+        ? [
+            {
+              id: "schedule",
+              label: t("schedules:page.create"),
+              icon: "schedules",
+              onSelect: () =>
+                void navigate(
+                  `/schedules/new?playlist=${encodeURIComponent(playlist.id)}`,
+                ),
+            },
+          ]
+        : [],
     },
     {
       actions: canManage
@@ -297,7 +339,32 @@ export function PlaylistLibraryPage() {
   const [sort, setSort] = useState<PlaylistLibrarySort>("updated");
   const [view, setView] = useState<"grid" | "list">(storedPlaylistView);
   const [creating, setCreating] = useState(false);
+  const openNativeWorkflow = useOpenNativeWorkflow();
+  const openCreate = () => {
+    openNativeWorkflow(
+      {
+        path: presentationPath("playlist-create"),
+        title: t("create.title"),
+        size: "compact",
+      },
+      () => setCreating(true),
+    );
+  };
   const query = useInfiniteQuery(playlistQueries.pages(search));
+  const managed = useQuery(playlistQueries.packages());
+  const showManaged = filter === "all" || filter === "standard";
+  const managedPresentations = showManaged
+    ? (managed.data ?? [])
+        .filter((item) =>
+          [item.name, item.packageName]
+            .join(" ")
+            .toLocaleLowerCase()
+            .includes(search.trim().toLocaleLowerCase()),
+        )
+        .sort((left, right) =>
+          playlistNameCollator(formatLocale).compare(left.name, right.name),
+        )
+    : [];
 
   useEffect(() => {
     if (searchParams.get("create") === "1") setCreating(true);
@@ -368,7 +435,7 @@ export function PlaylistLibraryPage() {
         description={t("library.subtitle")}
         actions={
           canManage ? (
-            <Button type="button" onClick={() => setCreating(true)}>
+            <Button type="button" onClick={() => void openCreate()}>
               <Plus size={16} aria-hidden="true" />
               {t("library.create")}
             </Button>
@@ -426,6 +493,26 @@ export function PlaylistLibraryPage() {
         </ToggleGroup>
       </FilterBar>
 
+      {showManaged && (managed.isError || managedPresentations.length > 0) && (
+        <section className="grid gap-3">
+          <div className="grid gap-1">
+            <h2 className="text-lg font-semibold">
+              {tContent("picker.playlist.managedTitle")}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {tContent("picker.playlist.managedDescription")}
+            </p>
+          </div>
+          {managed.isError && (
+            <ManagedPresentationError retry={() => void managed.refetch()} />
+          )}
+          <ItemGroup>
+            {managedPresentations.map((item) => (
+              <ManagedPresentation key={item.playlistId} presentation={item} />
+            ))}
+          </ItemGroup>
+        </section>
+      )}
       {query.isError && (
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
@@ -452,12 +539,14 @@ export function PlaylistLibraryPage() {
         </div>
       )}
 
-      {query.isLoading ? (
+      {query.isLoading ||
+      (showManaged && managed.isLoading && allPlaylists.length === 0) ? (
         <div className="grid gap-2">
           <Skeleton className="h-12" />
           <Skeleton className="h-12" />
         </div>
-      ) : query.isError && !query.data ? null : allPlaylists.length === 0 ? (
+      ) : query.isError && !query.data ? null : visiblePlaylists.length === 0 &&
+        managedPresentations.length > 0 ? null : allPlaylists.length === 0 ? (
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -472,7 +561,7 @@ export function PlaylistLibraryPage() {
           </EmptyHeader>
           {canManage && (
             <EmptyContent>
-              <Button type="button" onClick={() => setCreating(true)}>
+              <Button type="button" onClick={() => void openCreate()}>
                 {t("library.create")}
               </Button>
             </EmptyContent>

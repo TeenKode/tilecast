@@ -40,56 +40,57 @@ The five built-in roles are protected. Their capability sets are in code, not
 in the database. An upgrade that adds a capability gives it to the built-in
 roles in a predictable way. No account can edit a built-in role.
 
-| Capability                 | Owner | Administrator | Editor | Contributor | Viewer |
-| -------------------------- | ----- | ------------- | ------ | ----------- | ------ |
-| `media.read`               | yes   | yes           | yes    | yes         | yes    |
-| `media.upload`             | yes   | yes           | yes    | yes         | -      |
-| `media.edit`               | yes   | yes           | yes    | yes         | -      |
-| `media.organize`           | yes   | yes           | yes    | yes         | -      |
-| `media.tags.assign`        | yes   | yes           | yes    | yes         | -      |
-| `media.archive`            | yes   | yes           | yes    | -           | -      |
-| `media.delete`             | yes   | yes           | yes    | -           | -      |
-| `media.folders.manage`     | yes   | yes           | yes    | yes         | -      |
-| `media.tags.manage`        | yes   | yes           | yes    | yes         | -      |
-| `media.collections.manage` | yes   | yes           | yes    | yes         | -      |
-| `widget.read`              | yes   | yes           | yes    | yes         | yes    |
-| `widget.edit`              | yes   | yes           | yes    | yes         | -      |
-| `widget.delete`            | yes   | yes           | yes    | -           | -      |
-| `datasource.read`          | yes   | yes           | yes    | yes         | yes    |
-| `datasource.edit`          | yes   | yes           | yes    | yes         | -      |
-| `datasource.manage`        | yes   | yes           | yes    | -           | -      |
-| `playlist.read`            | yes   | yes           | yes    | yes         | yes    |
-| `playlist.edit`            | yes   | yes           | yes    | yes         | -      |
-| `playlist.publish`         | yes   | yes           | yes    | -           | -      |
-| `playlist.delete`          | yes   | yes           | yes    | -           | -      |
-| `layout.read`              | yes   | yes           | yes    | yes         | yes    |
-| `layout.edit`              | yes   | yes           | yes    | yes         | -      |
-| `layout.publish`           | yes   | yes           | yes    | -           | -      |
-| `layout.delete`            | yes   | yes           | yes    | -           | -      |
-| `campaign.read`            | yes   | yes           | yes    | yes         | yes    |
-| `campaign.edit`            | yes   | yes           | yes    | -           | -      |
-| `campaign.publish`         | yes   | yes           | -      | -           | -      |
-| `content.review`           | yes   | yes           | yes    | -           | -      |
-| `screen.read`              | yes   | yes           | yes    | yes         | yes    |
-| `screen.manage`            | yes   | yes           | -      | -           | -      |
-| `screen.pair`              | yes   | yes           | -      | -           | -      |
-| `screen.assign`            | yes   | yes           | -      | -           | -      |
-| `screen.locations.manage`  | yes   | yes           | -      | -           | -      |
-| `screen.networks.manage`   | yes   | yes           | -      | -           | -      |
-| `schedule.read`            | yes   | yes           | yes    | yes         | yes    |
-| `schedule.edit`            | yes   | yes           | -      | -           | -      |
-| `activity.read`            | yes   | yes           | yes    | yes         | yes    |
-| `activity.audit`           | yes   | yes           | yes    | -           | -      |
-| `activity.manage`          | yes   | yes           | -      | -           | -      |
-| `plugins.use`              | yes   | yes           | yes    | yes         | yes    |
-| `plugins.manage`           | yes   | yes           | -      | -           | -      |
-| `users.manage`             | yes   | yes           | -      | -           | -      |
-| `roles.manage`             | yes   | yes           | -      | -           | -      |
-| `settings.manage`          | yes   | yes           | -      | -           | -      |
-| `system.manage`            | yes   | yes           | -      | -           | -      |
-| `system.backups`           | yes   | -             | -      | -           | -      |
-| `integrations.manage`      | yes   | -             | -      | -           | -      |
-| `player.releases`          | yes   | -             | -      | -           | -      |
+| Capability                  | Owner | Administrator | Editor | Contributor | Viewer |
+| --------------------------- | ----- | ------------- | ------ | ----------- | ------ |
+| `media.read`                | yes   | yes           | yes    | yes         | yes    |
+| `media.upload`              | yes   | yes           | yes    | yes         | -      |
+| `media.edit`                | yes   | yes           | yes    | yes         | -      |
+| `media.organize`            | yes   | yes           | yes    | yes         | -      |
+| `media.tags.assign`         | yes   | yes           | yes    | yes         | -      |
+| `media.archive`             | yes   | yes           | yes    | -           | -      |
+| `media.delete`              | yes   | yes           | yes    | -           | -      |
+| `media.folders.manage`      | yes   | yes           | yes    | yes         | -      |
+| `media.tags.manage`         | yes   | yes           | yes    | yes         | -      |
+| `media.collections.manage`  | yes   | yes           | yes    | yes         | -      |
+| `widget.read`               | yes   | yes           | yes    | yes         | yes    |
+| `widget.edit`               | yes   | yes           | yes    | yes         | -      |
+| `widget.delete`             | yes   | yes           | yes    | -           | -      |
+| `datasource.read`           | yes   | yes           | yes    | yes         | yes    |
+| `datasource.edit`           | yes   | yes           | yes    | yes         | -      |
+| `datasource.manage`         | yes   | yes           | yes    | -           | -      |
+| `playlist.read`             | yes   | yes           | yes    | yes         | yes    |
+| `playlist.edit`             | yes   | yes           | yes    | yes         | -      |
+| `playlist.publish`          | yes   | yes           | yes    | -           | -      |
+| `playlist.delete`           | yes   | yes           | yes    | -           | -      |
+| `layout.read`               | yes   | yes           | yes    | yes         | yes    |
+| `layout.edit`               | yes   | yes           | yes    | yes         | -      |
+| `layout.publish`            | yes   | yes           | yes    | -           | -      |
+| `layout.delete`             | yes   | yes           | yes    | -           | -      |
+| `campaign.read`             | yes   | yes           | yes    | yes         | yes    |
+| `campaign.edit`             | yes   | yes           | yes    | -           | -      |
+| `campaign.publish`          | yes   | yes           | -      | -           | -      |
+| `content.review`            | yes   | yes           | yes    | -           | -      |
+| `screen.read`               | yes   | yes           | yes    | yes         | yes    |
+| `screen.manage`             | yes   | yes           | -      | -           | -      |
+| `screen.pair`               | yes   | yes           | -      | -           | -      |
+| `screen.assign`             | yes   | yes           | -      | -           | -      |
+| `screen.locations.manage`   | yes   | yes           | -      | -           | -      |
+| `screen.networks.manage`    | yes   | yes           | -      | -           | -      |
+| `schedule.read`             | yes   | yes           | yes    | yes         | yes    |
+| `schedule.edit`             | yes   | yes           | -      | -           | -      |
+| `activity.read`             | yes   | yes           | yes    | yes         | yes    |
+| `activity.audit`            | yes   | yes           | yes    | -           | -      |
+| `activity.manage`           | yes   | yes           | -      | -           | -      |
+| `plugins.use`               | yes   | yes           | yes    | yes         | yes    |
+| `plugins.manage`            | yes   | yes           | -      | -           | -      |
+| `users.manage`              | yes   | yes           | -      | -           | -      |
+| `roles.manage`              | yes   | yes           | -      | -           | -      |
+| `settings.manage`           | yes   | yes           | -      | -           | -      |
+| `system.manage`             | yes   | yes           | -      | -           | -      |
+| `system.backups`            | yes   | -             | -      | -           | -      |
+| `integrations.manage`       | yes   | -             | -      | -           | -      |
+| `player.releases`           | yes   | -             | -      | -           | -      |
+| `plugins.deliveries.manage` | yes   | -             | -      | -           | -      |
 
 The matrix is generated from `apps/dashboard/src/test/builtin-capabilities.json`.
 A Go test fails when that fixture differs from the Server definition.
@@ -105,9 +106,12 @@ screen when they are used. A custom role that had `screen.manage` before these
 capabilities existed does not receive them. An Owner or an account with
 `roles.manage` adds them to a custom role.
 
-Three capabilities are Owner-reserved: `system.backups`, `integrations.manage`,
-and `player.releases`. Only the built-in Owner role holds them. A custom role
-cannot include them.
+Four capabilities are Owner-reserved: `system.backups`, `integrations.manage`,
+`player.releases`, and `plugins.deliveries.manage`. Only the built-in Owner role
+holds them. A custom role cannot include them. `plugins.deliveries.manage`
+retries or discards a parked plugin delivery
+([plugin delivery](plugin-delivery.md)): a retry runs plugin code again, and a
+discard loses the work for good.
 
 ## Custom roles
 
@@ -141,8 +145,28 @@ An account must not give another account more authority than it holds.
 - Only the Owner may assign the built-in Owner and Administrator roles.
 - An account may assign a role only when the role is within what the account
   may grant. The refusal code is `role_delegation`.
+- An account may edit, deactivate, or delete another account, or reset its
+  sign-in methods, only when that account's screen access and content access
+  are within what the account may grant. Otherwise the Server answers
+  `403 screen_scope_delegation` or `403 content_access_delegation`. Setting a
+  password or resetting sign-in methods lets the manager sign in as the
+  account, so an account with wider access must first be narrowed with the
+  screen-scopes or content-access endpoint. A grant whose location or Display
+  Group was deleted reaches nothing and does not count. The Server checks
+  again while it holds the account, so an access change made at the same time
+  either waits for the password change or reset, or refuses it.
+- The Server records which account last set another account's password. An
+  access change for that account must only narrow it, or give it nothing the
+  account that set the password could grant. Otherwise the Server answers
+  `409 credentials_reset_required`, and someone with the wider access first
+  sets a new password. Recovering the host password clears the record.
 - No account may change its own role (`cannot_change_own_role`), its own
-  content access, or its own screen access (`cannot_scope_self`).
+  content access, or its own screen access (`cannot_scope_self`). This rule
+  applies to Owners. To step down, an Owner asks another Owner to change the
+  role.
+- No account may use the administrative reset on its own sign-in factors
+  (`cannot_reset_own_security`). An account removes its own factors from its
+  security settings, with its password.
 - The last active Owner cannot be removed, deactivated, or demoted
   (`last_owner_required`).
 
@@ -188,8 +212,11 @@ non-Owner account has one explicit policy:
   security-relevant. A scoped account must not reshape it.
 - **Widgets and websites share the asset table.** The type of an asset also
   follows the role: `media.read` reads images and videos, and `widget.read`
-  reads Widgets. A restricted account cannot create a Widget or website,
-  because a new Widget has no folder.
+  reads Widgets. A restricted account with `widget.edit` can create a Widget,
+  including a Website or catalog App, in a granted folder. The Server checks
+  the destination again in the transaction that creates the asset. The
+  legacy Website-create and Widget-duplicate routes still create at the root
+  and need the whole library.
 
 Content access is a management boundary. The Player, the manifest, and
 tag-driven playlists resolve the whole library. A tag playlist keeps every
@@ -246,6 +273,9 @@ Each non-Owner account has an explicit screen access policy: `all`, or
 `restricted` to granted locations and Display Groups. A missing policy and a
 restricted policy without grants reach no screen. Containers such as Display
 Groups and schedules need a concrete anchor; an empty container is refused.
+A schedule may target a location. A restricted account may do so only when it
+can reach the location and every screen the location reaches, which includes
+the members of Display Groups that hold a screen there.
 See [Screen access](screen-scopes.md) for the full rules, the pairing rules,
 and the organization structure rules.
 
@@ -278,6 +308,43 @@ write transaction, for the stored target and for the new target. The decision
 needs `screen.assign` and follows the stored-target rule of
 [Screen access](screen-scopes.md).
 
+### Plugin capabilities
+
+A Plugin Manifest API 3 plugin can declare plugin capabilities in
+`access.capabilities`. The key of a plugin capability is
+`plugin.<plugin id>.<name>`. See
+[ADR: Plugin capabilities and plugin sessions](adr/plugin-access-and-sessions.md).
+
+- The Server stores each definition in `plugin_capability_definitions`. A key
+  is active while a plugin that declares it is installed.
+- An inactive key grants nothing. Its role rows stay. When the plugin is
+  installed again, each role gets the key back. The install review shows the
+  roles that hold a key of the plugin.
+- Owner and Administrator hold every active plugin capability. Editor,
+  Contributor, and Viewer hold none. A manifest cannot give a capability to a
+  built-in role.
+- Every plugin capability requires `plugins.use`. A declaration can also
+  require other capabilities of the same plugin and core capabilities that a
+  custom role can hold.
+- A plugin capability is never Owner-reserved, and the delegation rule does
+  not change: a non-Owner grants only the capabilities that it holds.
+- Saving a role keeps the rows of inactive keys. Only the rows of core keys
+  and active plugin keys change.
+- An active key that a role holds without one of its prerequisites grants
+  nothing. This occurs when a prerequisite was removed while the plugin was not
+  installed, or when a plugin update adds a prerequisite. The role reports the
+  key in `pendingCapabilities`. The role editor shows it as selected, without
+  its prerequisites, and with a note. The person adds the prerequisites or
+  clears the key. Until then, the Server refuses the save, so a save never
+  activates the key by itself. A duplicate of the role leaves the key out.
+- A plugin route declares `plugin.AccessCapability("<name>")` with a
+  capability of the same plugin, or with a core capability key. The host
+  requires `plugins.use` and that capability. An unsafe request also needs the
+  CSRF token and the `write` grant scope.
+
+The meaning of a key does not change. A plugin that needs another meaning
+declares another name.
+
 The Forms plugin keeps its own per-form grant lattice. Core capabilities decide
 whether an account reaches the Forms area. Forms then enforces its form-level
 grants. The capabilities are not merged.
@@ -296,6 +363,14 @@ installation Settings.
 Studio code must test a capability with `useCapabilities().can(...)`. Do not
 compare a role name for authorization. The Owner identity checks are the only
 exception.
+
+The role editor shows plugin capabilities in one group for each plugin. An
+inactive key that a role holds shows as checked and locked, with the text
+"Inactive: the plugin is not installed." A plugin page calls
+`useStudioSession().can("plugin.<id>.<name>")`. A standalone plugin page can
+declare `capability`. Then the host shows the page only to an account that
+holds the capability. A staff page, such as a counter keypad, uses this with
+`topLevel: true`.
 
 ## Compatibility and migration
 
@@ -323,11 +398,18 @@ The migration `Down` section moves accounts on a custom role to Viewer.
 
 ## Known limitations
 
-- Historical Activity reporting is not scoped by content access or screen
-  access. See [Screen access](screen-scopes.md).
-- Content access does not scope Widgets, Data Sources, playlists, or Layouts.
-  It scopes the Media library. A role without the related capability has no
-  access to those areas.
+- Activity reporting is not scoped by content access. Screen access narrows
+  it, except for the audit log. See [Screen access](screen-scopes.md#activity).
+- Content access scopes Media and Widgets in the asset library. It does not
+  scope Data Sources, playlists, or Layouts. A role without the related
+  capability has no access to those areas.
+- Content access does not scope the managed playlist of an extension
+  package itself. The managed presentation list needs `playlist.read`,
+  and screen assignment applies screen access. Reusing the backing Widget
+  in an editable playlist requires its normal asset access and Widget read
+  capability. Approval of the playlist under Content Review needs
+  `content.review`, the same as for library content. See
+  [Managed playlist assignment](packages.md#managed-playlist-assignment).
 - Collections are library-wide. Only an account with the whole library can
   create or change them.
 - Branding uploads in **Settings** need the whole library, because they land at

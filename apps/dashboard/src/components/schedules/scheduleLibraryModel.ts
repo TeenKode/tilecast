@@ -1,7 +1,7 @@
 import type {
   Schedule,
   ScheduleListParams,
-  ScheduleTarget,
+  SavedScheduleTarget,
 } from "../../api/types";
 import {
   dailyTimeSeconds,
@@ -243,7 +243,7 @@ export function scheduleWhen(
       : formatClock(start || undefined, t, locale);
   const range = dateRange(schedule.startDate, schedule.endDate, now, locale, t);
   return {
-    summary: `${describeWeekdaysCompact(schedule.daysOfWeek, t)} · ${
+    summary: `${describeWeekdaysCompact(schedule.daysOfWeek ?? [], t)} · ${
       overnight ? t("page.timing.overnight", { range: hours }) : hours
     }`,
     detail: range ? `${range} · ${schedule.timezone}` : schedule.timezone,
@@ -295,7 +295,7 @@ export type ScheduleTargetSummary = {
 };
 
 export function scheduleTargetSummary(
-  targets: readonly ScheduleTarget[],
+  targets: readonly SavedScheduleTarget[],
   t: SchedulesT,
 ): ScheduleTargetSummary {
   const names = targets.map((target) => target.name || t("targets.unknown"));

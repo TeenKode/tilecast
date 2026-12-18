@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Semantic feedback that Studio requests with `system/haptic`. Studio names
@@ -138,12 +139,42 @@ public struct MediaIntakeRequest: Equatable, Sendable {
     }
 }
 
+/// Studio's drop zone, armed while a drag from another app is over it. The
+/// host places its drop target over `rect` and, on a drop, uploads the
+/// items as an intake for `request`.
+public struct MediaDropTarget: Equatable, Sendable {
+    public var request: MediaIntakeRequest
+    /// In points from the top left corner of the page's viewport.
+    public var rect: CGRect
+
+    public init(request: MediaIntakeRequest, rect: CGRect) {
+        self.request = request
+        self.rect = rect
+    }
+}
+
 /// How native media intake ended, for `system/media-intake-completed`.
 public enum MediaIntakeOutcome: String, Equatable, Sendable {
     case completed
     case partial
     case failed
     case cancelled
+}
+
+/// A bounded stream of bytes Studio has already retrieved with its own
+/// session. The host never fetches a URL or reads a file for this request.
+public enum FileExportCommand: Equatable, Sendable {
+    case start(String, String)
+    case append(String, Data)
+    case finish(String)
+    case cancel(String)
+
+    static func isSafeFilename(_ name: String) -> Bool {
+        !name.isEmpty && name.utf8.count <= 200 && name != "." && name != ".." &&
+        !name.hasPrefix(".") && !name.unicodeScalars.contains {
+            $0 == "/" || $0 == "\\" || $0.value < 32 || $0.value == 127
+        }
+    }
 }
 
 /// Studio's request for `system/scan-qr`. It carries only an opaque id: the
@@ -185,6 +216,9 @@ public typealias QRScanDriver = @MainActor (QRScanRequest) async -> QRScanOutcom
 /// feedback, the same share sheet, and the same scanner.
 @MainActor
 public final class SystemIntegrationHandlers {
+    var fileExport: (@MainActor (FileExportCommand, StudioBridge) -> Bool)?
+    var fileExportSupported: (@MainActor () -> Bool)?
+    var withdrawFileExport: (@MainActor (StudioBridge) -> Void)?
     /// Performs standard system feedback for a semantic request.
     public var haptic: (@MainActor (HapticFeedback) -> Void)?
     /// Presents the system share sheet. Returns whether it did.
@@ -203,6 +237,14 @@ public final class SystemIntegrationHandlers {
     public init() {}
 
     func install(on bridge: StudioBridge) {
+        bridge.onFileExport = { [weak self, weak bridge] command in
+            guard let bridge else { return false }
+            return self?.fileExport?(command, bridge) == true
+        }
+        bridge.isFileExportSupported = { [weak self] in self?.fileExportSupported?() == true }
+        bridge.onFileExportInvalidated = { [weak self, weak bridge] in
+            if let bridge { self?.withdrawFileExport?(bridge) }
+        }
         bridge.onHaptic = { [weak self] feedback in self?.haptic?(feedback) }
         bridge.onShare = { [weak self] share in self?.share?(share) ?? false }
         bridge.isQRScannerAvailable = { [weak self] in self?.isQRScannerAvailable?() == true }

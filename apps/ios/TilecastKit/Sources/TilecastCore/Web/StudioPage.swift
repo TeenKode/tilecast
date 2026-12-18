@@ -84,6 +84,10 @@ public final class StudioPage {
     /// Native presentations of Studio routes, with the one reusable
     /// presentation page they share.
     public let presentations: PresentationCoordinator
+    /// Where WebKit's find navigator shows, if anywhere.
+    public let find = FindOnPage()
+    /// Full-page screenshots of this page, drawn by WebKit from this page.
+    public let fullPageCapture: FullPageCapture
     /// The alert Studio asked for, in either of its pages.
     public let alerts = NativeAlertCenter()
     /// The QR scan Studio asked for, in either of its pages.
@@ -103,7 +107,7 @@ public final class StudioPage {
     @ObservationIgnored private var revealTask: Task<Void, Never>?
     @ObservationIgnored private var navigationFinished = false
     @ObservationIgnored private var recentTerminations: [Date] = []
-    @ObservationIgnored private let initialURL: URL
+    @ObservationIgnored private var initialURL: URL
     @ObservationIgnored private let applicationName: String
     @ObservationIgnored private let policy: StudioNavigationPolicy
     @ObservationIgnored private let system: SystemIntegrationHandlers
@@ -146,6 +150,12 @@ public final class StudioPage {
             PresentationPage(address: address, dataStore: dataStore, applicationName: applicationName, policy: policy, system: system)
         }
         bridge.attach(to: webPage)
+        let page = webPage
+        fullPageCapture = FullPageCapture(bridge: bridge) { [weak page] in
+            guard let page else { throw CancellationError() }
+            return try await page.exported(as: .pdf(region: .contents))
+        }
+        presentations.onPresentationChange = { [weak find] in find?.presentationChanged(to: $0) }
         sink.handler = { [weak self] in self?.handle($0) }
         bridge.onReadinessChange = { [weak self] in self?.nativeReadinessChanged() }
     }
@@ -166,15 +176,28 @@ public final class StudioPage {
         return configuration
     }
 
-    /// Loads Studio and starts watching navigation results.
-    public func start() {
-        guard monitor == nil else { return }
+    /// Whether the page has loaded Studio. A page waits unstarted while the
+    /// app shows native views, so no web content process runs for it.
+    public var hasStarted: Bool { monitor != nil }
+
+    /// Loads Studio and starts watching navigation results. `path` replaces
+    /// the restored location when it is a valid deep-link path, for example
+    /// the Server's path of the destination the person chose.
+    public func start(at path: String? = nil) {
+        guard monitor == nil, !isClosed else { return }
+        if let path, DeepLinkPaths.isValid(path), let url = address.url(forPath: path) {
+            initialURL = url
+        }
         monitor = Task { [weak self] in await self?.watchNavigations() }
         webPage.load(initialURL)
     }
 
     /// Retries after a failure, or reloads the current Studio page.
     public func reload() {
+        guard hasStarted else {
+            start()
+            return
+        }
         prepareForLoad()
         if currentStudioPath != nil {
             webPage.reload()
@@ -186,6 +209,10 @@ public final class StudioPage {
     public func resumeAfterSignIn() {
         presentations.discard()
         signInRequired = false
+        guard hasStarted else {
+            start()
+            return
+        }
         prepareForLoad()
         webPage.load(initialURL)
     }

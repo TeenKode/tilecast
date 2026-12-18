@@ -7,6 +7,7 @@ import auth from "../locales/en/auth.json";
 import errors from "../locales/en/errors.json";
 import account from "../locales/en/account.json";
 import settings from "../locales/en/settings.json";
+import system from "../locales/en/system.json";
 import screens from "../locales/en/screens.json";
 import content from "../locales/en/content.json";
 import review from "../locales/en/review.json";
@@ -17,6 +18,7 @@ import activity from "../locales/en/activity.json";
 import plugins from "../locales/en/plugins.json";
 import alerts from "../locales/en/alerts.json";
 import definitions from "../locales/en/definitions.json";
+import setup from "../locales/en/setup.json";
 import { pluginNamespaceFromPath } from "../plugin-host/translation";
 
 export const englishResources = {
@@ -26,6 +28,7 @@ export const englishResources = {
   errors,
   account,
   settings,
+  system,
   screens,
   content,
   review,
@@ -36,6 +39,7 @@ export const englishResources = {
   plugins,
   alerts,
   definitions,
+  setup,
 } as const;
 
 export type Namespace = keyof typeof englishResources;

@@ -4,20 +4,30 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"io/fs"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
-	"github.com/pressly/goose/v3/lock"
 )
+
+// minimumPoolConns stays far below PostgreSQL's default of 100 connections.
+const minimumPoolConns = 20
 
 func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse pool config: %w", err)
+	}
+
+	// pgxpool sizes a pool from the CPU count, which is four connections on the
+	// small hosts Tilecast is meant for. Waiting on the database takes no CPU, so
+	// that only lets a few slow requests hold up every Player and Studio request.
+	// An operator's own pool_max_conns stays in force.
+	if !strings.Contains(databaseURL, "pool_max_conns") && config.MaxConns < minimumPoolConns {
+		config.MaxConns = minimumPoolConns
 	}
 
 	// google/uuid slices are not registered by pgx automatically. Deployment
@@ -53,23 +63,28 @@ func Migrate(ctx context.Context, databaseURL string) error {
 	// migration has shipped and is immutable, so repair the missing support
 	// index before Goose reaches it. Run the same repair after migration so a
 	// fresh installation also receives the index once the table exists.
-	if err := ensurePlaybackParentIndex(ctx, db); err != nil {
+	if err := validateCatalogPins(); err != nil {
 		return err
 	}
-	if err := prepareBranchMigrations(ctx, db); err != nil {
-		return err
-	}
-	provider, err := migrationProvider(db)
-	if err != nil {
-		return err
-	}
-	if _, err := provider.Up(ctx); err != nil {
-		return fmt.Errorf("apply migrations: %w", err)
-	}
-	if err := ensurePlaybackParentIndex(ctx, db); err != nil {
-		return err
-	}
-	return nil
+	return withMigrationLock(ctx, db, func() error {
+		if err := prepareFork(ctx, db); err != nil {
+			return err
+		}
+		if err := ensurePlaybackParentIndex(ctx, db); err != nil {
+			return err
+		}
+		provider, err := migrationProviderFor(db, ArchiveUpstream, true)
+		if err != nil {
+			return err
+		}
+		if _, err = provider.Up(ctx); err != nil {
+			return fmt.Errorf("apply migrations: %w", err)
+		}
+		if err = addForkGuard(ctx, db); err != nil {
+			return err
+		}
+		return ensurePlaybackParentIndex(ctx, db)
+	})
 }
 
 func ensurePlaybackParentIndex(ctx context.Context, db *sql.DB) error {
@@ -90,47 +105,31 @@ func ensurePlaybackParentIndex(ctx context.Context, db *sql.DB) error {
 // Restore uses it to rebuild the schema exactly as it was when a backup was
 // created before loading the archived data.
 func MigrateTo(ctx context.Context, databaseURL string, version int64) error {
-	db, err := sql.Open("pgx", databaseURL)
-	if err != nil {
-		return fmt.Errorf("open migration connection: %w", err)
-	}
-	defer db.Close()
-
-	provider, err := migrationProvider(db)
-	if err != nil {
-		return err
-	}
-	if _, err := provider.UpTo(ctx, version); err != nil {
-		return fmt.Errorf("apply migrations to version %d: %w", version, err)
-	}
-	return nil
+	return MigrateToLineage(ctx, databaseURL, version, ArchiveUpstream)
 }
 
-func migrationProvider(db *sql.DB) (*goose.Provider, error) {
+// useCatalog points Goose at the combined core and plugin migrations.
+func useCatalog() error {
 	fsys, err := migrationFS()
 	if err != nil {
-		return nil, fmt.Errorf("assemble migrations: %w", err)
+		return fmt.Errorf("assemble migrations: %w", err)
 	}
-	root, err := fs.Sub(fsys, migrationDir)
-	if err != nil {
-		return nil, fmt.Errorf("open migrations: %w", err)
+	goose.SetBaseFS(fsys)
+	if err := goose.SetDialect("postgres"); err != nil {
+		return fmt.Errorf("set migration dialect: %w", err)
 	}
-	locker, err := lock.NewPostgresSessionLocker()
-	if err != nil {
-		return nil, fmt.Errorf("create migration lock: %w", err)
-	}
-	return goose.NewProvider(goose.DialectPostgres, db, root, goose.WithSessionLocker(locker))
+	return nil
 }
 
 // LatestMigrationVersion reports the newest migration version embedded in
 // this binary, core and plugin migrations alike.
 func LatestMigrationVersion() (int64, error) {
-	files, err := Catalog()
+	entries, err := Catalog()
 	if err != nil {
-		return 0, fmt.Errorf("collect migrations: %w", err)
+		return 0, err
 	}
-	if len(files) == 0 {
-		return 0, fmt.Errorf("no embedded migrations found")
+	if len(entries) == 0 {
+		return 0, fmt.Errorf("empty migration catalog")
 	}
-	return files[len(files)-1].Version, nil
+	return entries[len(entries)-1].Version, nil
 }

@@ -10,7 +10,7 @@ The player captures immediately after it observes a new session and then approxi
 
 ## Security and privacy
 
-- Preview endpoints require an authenticated Studio session or the paired player's device credential.
+- Management preview endpoints require `screen.read` and `read` scope. A request can use an enrolled Studio session or a bearer credential, for example the credential of the iOS or Apple Watch app. Player preview endpoints require the device credential of the paired Player.
 - Every lookup is scoped through the screen and current organization.
 - Preview images are served only through an authenticated, `no-store` endpoint. Tilecast does not issue permanent or public image URLs.
 - The Android player captures only Tilecast's own activity window and visible video surfaces owned by that window.
@@ -18,13 +18,13 @@ The player captures immediately after it observes a new session and then approxi
 - Nearly empty video frames are retried once and then reported as a capture failure rather than replacing the latest preview with a black JPEG.
 - Tilecast does not use MediaProjection and cannot capture Android system screens or other applications.
 - **Linux Legacy (Electron):** the Player uses Electron `desktopCapturer` for the display framebuffer because hardware-overlay video and remote `<webview>` surfaces are not always visible to `webContents.capturePage()`. X11 capture does not need a portal prompt; Wayland capture may need a screen-share portal and can fall back to DOM capture. `TILECAST_PREVIEW_SCREEN_CAPTURE=1` forces framebuffer capture and `=0` requests DOM-only capture. These switches do **not** configure Edge.
-- **Linux Edge (WPE):** `tilecastd` coordinates capture through its renderer and the shared native capture policy, rather than Electron. A bounded capture/encode broker serializes preview and Watch Live work. Renderer stalls can temporarily suspend still previews to protect playback; inspect the `renderer.preview` capability and Edge diagnostic logs. See [Edge reliability review](tilecast-edge-sandbox-review.md) and the Edge preview implementation at `apps/edge/tilecastd/src/preview.rs`.
+- **Linux Edge (WPE):** `tilecastd` coordinates capture through its renderer and the shared native capture policy. A bounded capture and encode broker serializes preview and Watch Live work. Renderer stalls can temporarily suspend still previews to protect playback. Inspect the `renderer.preview` capability and Edge diagnostic logs. See `apps/edge/tilecastd/src/preview.rs`.
   - **Capture source.** The renderer (`apps/edge/renderer-wpe/src/preview.c`) captures the WPEPlatform buffer that the view last presented to the display. The renderer keeps one reference to that buffer, from `WPEView::buffer-rendered` until `WPEView::buffer-released`. The buffer contains every layer the display shows, including HTML video. On the DRM platform, the buffer is the one that was committed to the display at the last page flip.
   - **Copy.** `wpe_buffer_import_to_pixels()` returns memory that the WPE buffer owns. The renderer validates the size and stride, copies the pixels on its main thread, and releases the WPE buffer. Only the copy goes to the worker-thread encoder. The renderer accepts `XRGB8888` (GStreamer `BGRx`) and `ARGB8888` (`BGRA`) from a DMA-BUF buffer, and `ARGB8888` from a shared-memory buffer.
   - **Fallback.** The renderer uses `webkit_web_view_get_snapshot()` for a request only when it cannot read the presented buffer: no buffer has been presented yet, the import is not supported, the format is not supported, the GBM mapping fails, or the size or stride is not valid. A WebKit snapshot can show a black rectangle where hardware-decoded video plays. The renderer never runs both paths for one request, and a capture problem never stops playback.
   - **Diagnostics.** The renderer logs the capture backend when it changes, not for each frame. `preview: using presented WPE buffer 1920x1080 dmabuf XRGB8888 modifier 0x0` shows the primary path. `preview: WPE buffer import unavailable (<reason>); falling back to WebKit snapshot` shows the fallback and its reason. The reasons are `no_presented_buffer`, `unsupported_buffer_type`, `unsupported_format`, `import_unsupported`, `import_failed`, `import_returned_nothing`, `buffer_bad_dimensions`, `buffer_bad_size`, `buffer_bad_stride`, and `buffer_too_large`. A log never contains pixel data, a content URL, or a credential. Find the lines with `journalctl -u tilecast-renderer.service | grep 'preview:'`.
-  - **Qualification.** The real-server end-to-end test checks the pixels of a Studio preview and of Watch Live frames for a Layout with a video zone below a transparent overlay, in headless WPE. It does not run the DRM or DMA-BUF path. A school canary on a physical DRM display is the remaining proof.
-- **Other platforms:** only claim preview capture where a host advertises the relevant capability. The browser-hosted Player does not provide unattended display capture; do not apply the Electron settings to Android, Windows, or Browser Player.
+  - **Qualification.** On a physical DRM screen running `0.26.0-beta.6`, a Studio capture showed a black rectangle below a transparent overlay while the video played. The presented-buffer capture path addresses that failure. The real-server end-to-end test checks the pixels of a Studio preview and Watch Live frames for the same Layout in headless WPE. Repeat the test on a physical DRM screen to qualify the DRM and DMA-BUF path.
+- **Other platforms:** only claim preview capture where a host advertises the relevant capability. The Browser Player captures previews only from its own tab, after a person turns capture on in the Tilecast Browser Companion; without it, the Player sends `capture_not_authorized` and no image ([Browser Player capture](browser-player.md#capture)). Do not apply the Electron settings to Android, Windows, or Browser Player.
 - Pairing, administrator PIN, maintenance, update approval, identify, and other protected player states report an unavailable status instead of uploading an image.
 
 ## Image limits
@@ -39,11 +39,15 @@ Native Player Core's capture timeout circuit breaker now makes a single guarded 
 
 ## Endpoints
 
-### Studio
+### Studio and native clients
 
 - `POST /api/v1/screens/{id}/preview-session` starts or renews the lease. Body: `{ "forceCapture": true|false }`.
 - `GET /api/v1/screens/{id}/preview` returns capture metadata and status.
-- `GET /api/v1/screens/{id}/preview/image` returns the latest image through the authenticated session.
+- `GET /api/v1/screens/{id}/preview/image` returns the latest image to the authenticated caller. The optional `maxWidth` parameter, from 64 to 960, scales a wider image down to that width and returns it as JPEG. A narrower image comes back unchanged. Other values answer `422 invalid_max_width`. The Apple Watch app uses `maxWidth` so that it downloads a small image.
+
+A native client follows the Studio lease rules. It renews the lease only while the preview is visible and stops when the preview leaves the screen. It shows the capture time with the image. A refreshed screenshot is a still image, not a live stream.
+
+The operations projections carry the preview state, so a client can show many screens without a metadata read for each one. Each row of `GET /api/v1/operations/screens`, each member of `GET /api/v1/operations/groups/{id}`, and `GET /api/v1/operations/screens/{id}` have a `preview` object: `status`, `imageAvailable`, `capturedAt`, `width`, `height`, `failureStatus`, `protected`, `captureAvailable`, and `captureReason`. The values come from the same classification as `GET /api/v1/screens/{id}/preview`. The iOS app uses them for its Fleet grid; see [Screen previews](ios-app.md#screen-previews).
 
 ### Paired player
 

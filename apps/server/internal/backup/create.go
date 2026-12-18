@@ -2,7 +2,9 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -22,7 +24,24 @@ const (
 	KindScheduled  Kind = "scheduled"
 	KindPreRestore Kind = "pre_restore"
 	KindImported   Kind = "imported"
+	// KindPreUpdate is the recovery point of a Tilecast Managed update. The
+	// Supervisor creates it with the previous Server while that Server is
+	// stopped, and restores it when the update rolls back.
+	KindPreUpdate Kind = "pre_update"
 )
+
+// ErrInsufficientSpace answers a backup that would not fit on its volume
+// with the reserved free space left.
+var ErrInsufficientSpace = errors.New("not enough space on the backup volume")
+
+// ParseKind accepts the kinds a command line may request.
+func ParseKind(value string) (Kind, bool) {
+	switch Kind(value) {
+	case KindManual, KindPreUpdate:
+		return Kind(value), true
+	}
+	return "", false
+}
 
 // fileComponent maps a directory on disk to an archive prefix.
 type fileComponent struct {
@@ -105,30 +124,42 @@ func Create(ctx context.Context, opts CreateOptions) (CreateResult, error) {
 		os.Remove(partialPath)
 	}
 
-	writer := newArchiveWriter(partial)
-
-	opts.Progress("database_snapshot", 5)
-	snapshot, err := dumpDatabase(ctx, opts.DB, writer, tmpDir, func(table string) {
-		opts.Progress("database_snapshot:"+table, 10)
-	})
+	// Capture the known missing paths before the first database snapshot, not
+	// after a worker may have unlinked them. Keep this baseline across retries.
+	missingBefore, err := missingMediaBeforeCapture(ctx, opts.DB, opts.MediaRoot)
 	if err != nil {
 		cleanup()
-		return CreateResult{}, fmt.Errorf("database snapshot failed: %w", err)
+		return CreateResult{}, err
 	}
 
-	components := []ManifestComponent{databaseComponent(writer.files)}
-	for index, component := range backupComponents(opts.MediaRoot) {
-		opts.Progress("archiving_"+component.name, 25+index*15)
-		summary, err := archiveDirectory(ctx, writer, component)
-		if err != nil {
-			cleanup()
-			return CreateResult{}, fmt.Errorf("archive %s: %w", component.name, err)
+	var writer *archiveWriter
+	var snapshot snapshotInfo
+	var components []ManifestComponent
+	// A media worker finishing a deletion between the database snapshot and
+	// the file walk leaves an archive whose rows name files it does not hold.
+	// Capture again when that happens; a few tries absorb the narrow window.
+	for attempt := 1; ; attempt++ {
+		if attempt > 1 {
+			if err := partial.Truncate(0); err != nil {
+				cleanup()
+				return CreateResult{}, fmt.Errorf("restart archive: %w", err)
+			}
+			if _, err := partial.Seek(0, io.SeekStart); err != nil {
+				cleanup()
+				return CreateResult{}, fmt.Errorf("restart archive: %w", err)
+			}
 		}
-		components = append(components, summary)
+		writer = newArchiveWriter(partial)
+		var captureErr error
+		snapshot, components, captureErr = captureArchive(ctx, opts, writer, tmpDir, missingBefore)
+		if captureErr == nil {
+			break
+		}
+		if !errors.Is(captureErr, errMediaChanged) || attempt >= maxCaptureAttempts {
+			cleanup()
+			return CreateResult{}, captureErr
+		}
 	}
-	// Keep the component in format-v1 manifests for compatibility with older
-	// readers, but intentionally store no cached Player update artifacts.
-	components = append(components, ManifestComponent{Name: ComponentPlayerUpdates})
 
 	packages, err := snapshotPackages(ctx, opts.DB)
 	if err != nil {
@@ -143,12 +174,15 @@ func Create(ctx context.Context, opts CreateOptions) (CreateResult, error) {
 		BuildCommit:      opts.Build.Commit,
 		BuildDate:        opts.Build.Date,
 		SchemaVersion:    snapshot.SchemaVersion,
+		SchemaLineage:    snapshot.SchemaLineage,
+		SchemaProof:      snapshot.SchemaProof,
 		InstallationID:   snapshot.InstallationID,
 		OrganizationName: snapshot.OrganizationName,
 		CreatedAt:        now,
 		Components:       components,
 		Database:         DatabaseManifest{Tables: snapshot.Tables, Sequences: snapshot.Sequences},
 		Packages:         packages,
+		PluginSecrets:    snapshot.PluginSecrets,
 	}
 
 	opts.Progress("finalizing_archive", 85)
@@ -276,16 +310,57 @@ func archiveDirectory(ctx context.Context, writer *archiveWriter, component file
 		summary.TotalBytes += info.Size()
 		return nil
 	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return ManifestComponent{}, fmt.Errorf("%w: %w", errMediaChanged, err)
+	}
 	if err != nil {
 		return ManifestComponent{}, err
 	}
 	return summary, nil
 }
 
+const maxCaptureAttempts = 3
+
+// captureArchive writes the database snapshot and the file components into
+// writer, then checks that every media file the snapshot names was archived.
+func captureArchive(ctx context.Context, opts CreateOptions, writer *archiveWriter, tmpDir string, missingBefore map[string]struct{}) (snapshotInfo, []ManifestComponent, error) {
+	opts.Progress("database_snapshot", 5)
+	snapshot, err := dumpDatabase(ctx, opts.DB, writer, tmpDir, opts.Kind == KindPreRestore, func(table string) {
+		opts.Progress("database_snapshot:"+table, 10)
+	})
+	if err != nil {
+		return snapshotInfo{}, nil, fmt.Errorf("database snapshot failed: %w", err)
+	}
+
+	components := []ManifestComponent{databaseComponent(writer.files)}
+	for index, component := range backupComponents(opts.MediaRoot) {
+		opts.Progress("archiving_"+component.name, 25+index*15)
+		summary, err := archiveDirectory(ctx, writer, component)
+		if err != nil {
+			return snapshotInfo{}, nil, fmt.Errorf("archive %s: %w", component.name, err)
+		}
+		components = append(components, summary)
+	}
+	// Normal backups omit all update files. The safety archive also captures
+	// verified direct uploads, which cannot be fetched from a provider.
+	updateSummary, err := archiveDirectUploads(ctx, writer, opts.UpdatesRoot, snapshot.DirectUploads)
+	if err != nil {
+		return snapshotInfo{}, nil, fmt.Errorf("archive direct Player uploads: %w", err)
+	}
+	components = append(components, updateSummary)
+	if err := checkMediaConsistency(ctx, opts.DB, snapshot.MediaFiles, writer.files, missingBefore); err != nil {
+		return snapshotInfo{}, nil, err
+	}
+	return snapshot, components, nil
+}
+
 func archiveFileName(now time.Time, kind Kind) string {
 	suffix := ""
-	if kind == KindPreRestore {
+	switch kind {
+	case KindPreRestore:
 		suffix = "-pre-restore"
+	case KindPreUpdate:
+		suffix = "-pre-update"
 	}
 	return fmt.Sprintf("tilecast-backup-%s%s.tar", now.Format("20060102T150405Z"), suffix)
 }
@@ -306,13 +381,22 @@ func checkBackupDiskSpace(ctx context.Context, opts CreateOptions) error {
 		}
 		estimate += size
 	}
+	if opts.Kind == KindPreRestore {
+		uploads, err := directUploadArtifacts(ctx, opts.DB)
+		if err != nil {
+			return err
+		}
+		for _, upload := range uploads {
+			estimate += upload.Size
+		}
+	}
 	available, err := availableBytes(opts.BackupRoot)
 	if err != nil {
 		return fmt.Errorf("check backup volume free space: %w", err)
 	}
 	needed := estimate + estimate/10 + opts.ReservedFreeBytes
 	if int64(available) < needed {
-		return fmt.Errorf("not enough space on the backup volume: about %d bytes needed, %d available", needed, available)
+		return fmt.Errorf("%w: about %d bytes needed, %d available", ErrInsufficientSpace, needed, available)
 	}
 	return nil
 }

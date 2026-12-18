@@ -1,13 +1,13 @@
 #!/bin/sh
-# openapi-compat.sh — fail on definite breaking OpenAPI changes between the
-# PR base revision and the working tree. The base defaults to the pull
+# openapi-compat.sh — report OpenAPI findings and check definite breaks
+# between the PR base revision and the working tree. The base defaults to the pull
 # request base revision (BASE_SHA, then the pull_request event base, then
 # origin/main) so stacked PRs compare against their real base. Uses the
 # committed docs/openapi.yaml on both sides: the contract is generated, so
 # comparing files compares the pipeline output, not the sources.
 set -eu
 cd "$(dirname "$0")/../.."
-OASDIFF_VERSION="${OASDIFF_VERSION:-v1.32.1}"
+OASDIFF_VERSION=v1.32.1
 BASE="${BASE_SHA:-${PR_BASE_SHA:-}}"
 if [ -z "$BASE" ]; then
 	if git rev-parse --verify -q origin/main >/dev/null; then
@@ -16,19 +16,22 @@ if [ -z "$BASE" ]; then
 		BASE="main"
 	fi
 fi
-BASE_SPEC="$(mktemp)"
+BASE_COMMIT="$(git rev-parse --verify --end-of-options "$BASE^{commit}")"
+WORK="$(mktemp -d)"
+BASE_SPEC="$WORK/base.yaml"
 HEAD_SPEC="docs/openapi.yaml"
-NORM_BASE="$(mktemp)"
-NORM_HEAD="$(mktemp)"
-trap 'rm -f "$BASE_SPEC" "$NORM_BASE" "$NORM_HEAD"' EXIT INT TERM
-if ! git cat-file -e "$BASE:docs/openapi.yaml" 2>/dev/null; then
-	echo "openapi-compat: base $BASE is not fetchable here; skipping"
-	exit 1
-fi
-git show "$BASE:docs/openapi.yaml" >"$BASE_SPEC"
+NORM_BASE="$WORK/normalized-base.yaml"
+NORM_HEAD="$WORK/normalized-head.yaml"
+REPORT="$WORK/report.json"
+CONFIG="$WORK/oasdiff.yaml"
+TARBALL="$WORK/oasdiff.tar.gz"
+trap 'rm -f -- "$BASE_SPEC" "$NORM_BASE" "$NORM_HEAD" "$REPORT" "$CONFIG" "$TARBALL"; rmdir -- "$WORK"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+git show "$BASE_COMMIT:docs/openapi.yaml" >"$BASE_SPEC"
 if [ ! -s "$BASE_SPEC" ]; then
-	echo "openapi-compat: no base contract at $BASE; skipping"
-	exit 0
+	echo "openapi-compat: missing base contract at $BASE_COMMIT" >&2
+	exit 1
 fi
 # oasdiff reads nullability through the OpenAPI 3.0 `nullable` keyword and
 # does not understand 3.1 `type: [T, "null"]` arrays, so it reports a
@@ -53,15 +56,13 @@ function norm(node) {
 		Object.values(node).forEach(norm);
 	}
 }
-for (const f of process.argv.slice(1).join(" ").split(",")) {
-	const [src, dst] = f.split(">");
+for (let i = 1; i < process.argv.length; i += 2) {
+	const [src, dst] = process.argv.slice(i, i + 2);
 	const doc = YAML.parse(fs.readFileSync(src, "utf8"));
 	norm(doc);
 	fs.writeFileSync(dst, YAML.stringify(doc));
 }
-' "$BASE_SPEC>$NORM_BASE,$HEAD_SPEC>$NORM_HEAD"
-BASE_SPEC="$NORM_BASE"
-HEAD_SPEC="$NORM_HEAD"
+' "$BASE_SPEC" "$NORM_BASE" "$HEAD_SPEC" "$NORM_HEAD"
 OASDIFF_BIN="${OASDIFF_BIN:-$(pwd)/.tools/oasdiff}"
 if [ ! -x "$OASDIFF_BIN" ]; then
 	OS="$(uname -s)"
@@ -79,14 +80,24 @@ if [ ! -x "$OASDIFF_BIN" ]; then
 	esac
 	VERSION="${OASDIFF_VERSION#v}"
 	mkdir -p "$(dirname "$OASDIFF_BIN")"
-	TARBALL="$(mktemp)"
-	trap 'rm -f "$BASE_SPEC" "$TARBALL"' EXIT INT TERM
-	curl -sSL -o "$TARBALL" "https://github.com/oasdiff/oasdiff/releases/download/${OASDIFF_VERSION}/oasdiff_${VERSION}_${PLATFORM}.tar.gz"
+	curl --fail --silent --show-error --location --retry 4 --retry-all-errors --connect-timeout 15 --max-time 120 \
+		-o "$TARBALL" "https://github.com/oasdiff/oasdiff/releases/download/${OASDIFF_VERSION}/oasdiff_${VERSION}_${PLATFORM}.tar.gz"
 	tar -xzf "$TARBALL" -C "$(dirname "$OASDIFF_BIN")"
 	chmod +x "$OASDIFF_BIN"
 	echo "openapi-compat: downloaded oasdiff ${OASDIFF_VERSION} to .tools (gitignored)"
 fi
-# Spec corrections documented in oasdiff-err-ignore.md (a handler that
-# 400s a missing body cannot break a working client by documenting it).
-# Anything not listed there still fails the gate.
-"$OASDIFF_BIN" breaking --fail-on ERR --err-ignore scripts/ci/oasdiff-err-ignore.md "$BASE_SPEC" "$HEAD_SPEC"
+if ! tool_version="$("$OASDIFF_BIN" --version)" ||
+	[ "$tool_version" != "oasdiff version ${OASDIFF_VERSION#v}" ]; then
+	echo "openapi-compat: required oasdiff $OASDIFF_VERSION" >&2
+	exit 1
+fi
+
+# Keep the existing spec-correction ignore file byte-for-byte. Do not hide
+# the two approved findings or change their severity. Use a neutral config
+# instead of accepting environment- or checkout-controlled diff filtering.
+printf '{}\n' >"$CONFIG"
+status=0
+"$OASDIFF_BIN" breaking --config "$CONFIG" --allow-external-refs=false --lang en --format json --fail-on ERR \
+	--err-ignore scripts/ci/oasdiff-err-ignore.md "$NORM_BASE" "$NORM_HEAD" >"$REPORT" || status=$?
+cat "$REPORT"
+node scripts/ci/check-openapi-breaks.mjs "$BASE_COMMIT" "$NORM_BASE" "$NORM_HEAD" "$REPORT" "$status"

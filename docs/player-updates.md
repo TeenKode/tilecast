@@ -1,8 +1,11 @@
 # GitHub Player updates
 
-Tilecast distributes Android APK and Linux AppImage Player builds, Tilecast
-Edge release archives, and Windows Player MSIX packages, through signed
-published releases at `gbyo/tilecast`. No Google Play, Amazon Developer,
+Upstream Tilecast publishes signed Android APKs, Tilecast Edge release archives
+and Windows Player MSIX packages at `gbyo/tilecast`. This fork's fixed GitHub
+release source is `TeenKode/tilecast`. Studio can also verify direct uploads
+under the Server's release trust policy. The Linux AppImage Player is retired
+starting with Tilecast 1.6. Historical signed AppImage releases remain importable
+for recovery of existing installations. No Google Play, Amazon Developer,
 or paid Android developer account is required. Unknown-app installation remains
 an optional, one-time local Android permission. On Android 12 and newer, eligible
 signed self-updates request Android's supported unattended-update mode. Older
@@ -56,7 +59,9 @@ release names the envelope `tilecast-windows-update.json` and its signature
 The schema-1 JSON identifies `tilecast-player`, its platform, version code/name,
 stable or beta channel, artifact name/size/SHA-256, and release notes. Android
 also carries application ID `org.tilecast.player`, minimum SDK 23, and signing
-certificate SHA-256. The signature is base64 Ed25519 over the exact JSON bytes.
+certificate SHA-256. Historical releases carry a base64 Ed25519 signature over
+the exact JSON bytes. With a pinned [ML-DSA-65 release policy](release-process.md#ml-dsa-65-qualification),
+releases above the bridge version require ML-DSA-65 instead.
 Official Tilecast Server builds include the public release-verification key.
 `TILECAST_UPDATE_MANIFEST_PUBLIC_KEY` may override it for custom Player builds;
 the private key is never installed on Tilecast Server.
@@ -94,6 +99,11 @@ Every release belongs to one Player family:
 A manifest without `playerFamily` is `android`, `electron-linux` or `windows`
 by its platform. Version codes must increase within one family and
 architecture.
+
+Screen inventory keeps the reported Player family, including identifiers
+this Server does not yet support for deployments. Only a missing family
+uses the historical platform fallback. A newer Linux Player with its own
+family is ineligible for Legacy and Edge releases.
 
 ### Version ordering
 
@@ -157,7 +167,16 @@ openssl pkey -pubin -in tilecast-update-public.pem -outform DER | tail -c 32 | o
 
 Never rotate the Android signing key casually: Android accepts an APK update only when its signing identity matches the installed application. Never commit either private key, keystore, aliases, passwords, signed APKs, or GitHub tokens.
 
-For a local signed build, set `TILECAST_ANDROID_KEYSTORE_PATH`, `TILECAST_ANDROID_KEYSTORE_PASSWORD`, `TILECAST_ANDROID_KEY_ALIAS`, `TILECAST_ANDROID_KEY_PASSWORD`, `TILECAST_UPDATE_MANIFEST_PRIVATE_KEY`, `TILECAST_UPDATE_MANIFEST_PUBLIC_KEY_FILE`, `ANDROID_HOME`, and run `scripts/build-player-release.sh`. Outputs go to ignored `release-output/` unless overridden.
+For a local signed build, install the Go toolchain specified in `apps/server/go.mod`.
+Set `TILECAST_ANDROID_KEYSTORE_PATH`, `TILECAST_ANDROID_KEYSTORE_PASSWORD`,
+`TILECAST_ANDROID_KEY_ALIAS`, `TILECAST_ANDROID_KEY_PASSWORD`,
+`TILECAST_UPDATE_MANIFEST_PRIVATE_KEY`, `TILECAST_UPDATE_MANIFEST_PUBLIC_KEY_FILE`,
+and `ANDROID_HOME`. For versions above the pinned signing cutoff, also set
+`TILECAST_PLAYER_RELEASE_ML_DSA_PRIVATE_KEY` to the ML-DSA-65 private key file.
+Run `scripts/build-player-release.sh`. The script builds the policy-aware release
+verifier from the current checkout before it starts Gradle. To use a verifier
+already built from this checkout, set `TILECAST_RELEASE_VERIFIER` to its path.
+Outputs go to ignored `release-output/` unless overridden.
 
 ## Release builds
 
@@ -195,11 +214,26 @@ publishes. See [`release-process.md`](release-process.md).
 ## Studio and player flow
 
 The full-width **Settings → Player Updates** workspace has a Player family
-filter and two views: **Deployments** and **Releases**. The URL stores the
+filter (all Player families by default) and three views: **Overview**,
+**Deployments** and **Releases**. Overview is the default. The URL stores the
 family in `platform` and the view in `view`. Studio preserves unrelated
 query parameters. A family change discards the deployment draft.
 
-Owners select **Sync releases** to refresh the fixed GitHub catalog.
+Overview starts from screens, not artifacts. It shows current versions, the
+latest compatible Stable release, unknown/unavailable screens, and active
+rollouts. An update action opens the Rollout review with the build and screen
+already selected. Multiple screens recommended the same concrete artifact can
+be reviewed together, including from a selection on Screens. Different artifacts
+are reviewed separately. Screen detail uses the same recommendation.
+Owners can approve a signed uncached artifact in the review; Studio starts the
+existing server cache job and waits for full verification before a fresh
+preflight and create request. Select **Cancel** during preparation to stop the
+unsubmitted rollout without cancelling the server cache job. Once Studio submits
+the create request, the review cannot be dismissed until it settles.
+Administrators can only deploy already prepared artifacts.
+
+Owners can select **Sync releases** to refresh the fixed GitHub catalog.
+Sync failures are shown above the workspace views without changing tabs.
 **More → Upload release** accepts the exact three-file set above.
 The upload dialog separates transfer progress from server verification.
 The server applies the same manifest-signature, artifact hash, size, platform,
@@ -228,31 +262,98 @@ Cache removal requires confirmation.
 An active or paused deployment prevents cache removal.
 A purged direct upload must be uploaded again.
 
-Authenticated GitHub requests receive a higher API allowance.
-The Owner opens **More → Configure source** to configure or connect GitHub.
-To enable the device flow, create a GitHub OAuth App and enable **Device Flow**.
-Set its public client ID in Studio or with `TILECAST_GITHUB_CLIENT_ID`.
-GitHub requires a callback URL but does not use it for device flow.
-The fixed Tilecast repository URL is a valid callback.
+The Owner opens **More → Configure source** to select GitHub access.
+
+- **Default:** Retrieve public releases without a GitHub account.
+- **Authenticated:** Connect with the official Tilecast Updates OAuth App for a higher API allowance. Tilecast requests no repository or write scopes.
+- **Advanced:** Use a custom GitHub OAuth App with Device Flow enabled. Enter its public client ID in Studio or set `TILECAST_GITHUB_CLIENT_ID` on the Server. The Server setting takes precedence. The optional `TILECAST_GITHUB_TOKEN` overrides all Studio authorization.
+
+GitHub requires a callback URL for a custom OAuth App but does not use it for device flow.
 Tilecast Server does not require an OAuth client secret.
 
 The Owner starts sign-in, opens GitHub's device page, and enters the displayed code.
 The private device code stays in server memory.
 After approval, Tilecast validates the account.
-Tilecast stores the token in `/data/updates/github-oauth.json` with owner-only permissions.
-The API, audit metadata, diagnostics, and logs never contain the token.
-Disconnect removes the local credential.
+Tilecast stores the access token and any refresh token in `/data/updates/github-oauth.json` with owner-only permissions. When a token expires, the Server refreshes it before a release request. If the refresh token is no longer valid, the Server returns to public access.
+The API, audit metadata, diagnostics, and logs never contain the tokens.
+Disconnect removes the local credential and returns to Default access.
 The GitHub account can revoke the OAuth App grant separately.
 `TILECAST_GITHUB_TOKEN` is an environment-managed override.
 Studio cannot disconnect that override.
 
+## Unpaired Edge provisioning
+
+Studio reads `GET /api/v1/install/edge` to get the effective public Server
+URL and the latest installable release of each architecture. It links to
+the existing release library when the account has `player.releases`.
+Reports from a connected screen identify its current Player family.
+Migration acceptance remains in the local migrator's attempt record.
+
+## Setup downloads
+
+A new installation has an empty release cache. When the Add screen flow
+finds no cached Stable release for the selected device, and the account has
+`player.releases`, Studio sends `POST /api/v1/install/prepare` with
+`playerFamily` (`android`, `windows` or `edge`) and `architecture` (empty
+for Android, `x86_64` or `aarch64` otherwise). For Edge, Studio sends one
+request for each architecture, because the display computer has not
+reported its CPU.
+
+The Server does these steps:
+
+1. If a verified Stable release for the device is cached, it returns
+   `ready`.
+2. If no Stable release is listed, it reads the provider release list once.
+3. It starts the cache job for the newest listed Stable release and
+   returns `preparing`. The cache job is the job that **Prepare artifact**
+   starts, with the same signature, size, and hash checks.
+
+A repeated request while the download runs does not start a second
+download. `GET /api/v1/install/prepare` returns the same state and never
+starts a download; it requires `screen.pair`. The state `failed` reports a
+failed download or verification. The state `unavailable` reports that no
+Stable release is listed, for example when the Server has no Internet
+access. Studio then shows the installation guide.
+
+The public Linux provisioning API uses the release cache and the installation
+rate limit. Ask for `GET /api/v1/install/edge/latest/{architecture}` with
+`x86_64` or `aarch64`. The Server selects the latest cached and verified
+Stable release of the `edge` family. Releases from the configured provider
+and manual uploads use the same cache and permissions.
+
+Use the returned `data.releaseId` for all three asset requests under
+`/api/v1/install/edge/releases/{releaseId}/`. The `envelope` response has
+the exact signed JSON bytes. The `signature` response contains the Base64
+Ed25519 signature. The `archive` response supports byte ranges. These
+requests check the selected release each time. If it is removed during
+installation, start a new installation to select another release. Verify the
+signature with the separately trusted release key and verify the archive
+against the signed envelope before decoding it.
+
+`GET /install-edge.sh` serves the direct-display bootstrap. It embeds the
+Server public URL, the Tilecast release public key, and the release's Debian
+runtime package list. The local root key override is the only alternative
+key for bootstrap. See the [migration threat review](tilecast-edge-migration-threat-review.md)
+and the [installation guide](../apps/docs/src/content/docs/edge/install.mdx).
+
+Studio offers bootstrap commands only for HTTPS origins. For supported local
+HTTP origins, use a separately authenticated script or the signed release-file
+procedure. For other HTTP origins, including IPv6 literals, configure HTTPS.
+During migration, Studio uses the reported CPU architecture or requires the
+operator to confirm it on the host. A cached release for a different
+architecture does not enable the migration command.
+
 ## Deployment preflight and creation
 
-Owners and Administrators select **Deploy update** to open a three-stage workflow.
-Desktop uses a right-side Sheet.
-Narrow layouts use a Drawer with the same body and footer.
+Owners and Administrators can also select **Deploy update** to open the advanced three-stage workflow.
+The screen-first path opens the final review directly; it uses the same preflight and rollout controls.
+The status counts filter the screen list. Select screens individually or select
+all visible screens with a recommended artifact that the caller can deploy or
+prepare. Studio groups the selection by release ID. A change to the status,
+family, or search filter clears the selection. A catalog refresh cannot replace
+the selected release ID with a new recommendation.
 
-1. **Release** selects a verified cached artifact.
+1. **Release** selects a verified cached artifact (or an Owner selects a signed, uncached GitHub artifact).
    Edge and Windows choices show the family and architecture.
 2. **Targets** searches screens and Display Groups.
    Server preflight expands groups and removes duplicate screens.
@@ -269,6 +370,15 @@ Narrow layouts use a Drawer with the same body and footer.
 `screenIds`, and `groupIds`.
 The operation requires an Owner or Administrator session, CSRF, and write scope.
 It authorizes direct and expanded targets.
+Optional `allowUncached: true` permits advisory planning from a signed GitHub
+manifest; it never allows deployment creation from an uncached artifact.
+
+`GET /api/v1/update-deployments/recommendations` returns read-only, scoped
+recommendations for paired native screens, using the local signed Stable catalog
+and the same family, architecture, SDK, and updater compatibility evaluation as
+preflight. A ready download-only target does not suppress recommendations for
+installation; a ready target still awaiting installation retains its rollout link.
+Recommendations do not authorize or enqueue commands.
 It reads a consistent database snapshot without changing deployments,
 commands, audit records, release cache, or provider state.
 
@@ -292,7 +402,10 @@ The commands expire after seven days.
 Already-current screens receive no update command.
 Canary size is 1–50 and must leave targets for the next cohort.
 Studio disallows a canary selection that contains already-current screens.
-The server retains its existing canary rules.
+The server chooses canaries only among eligible screens, in screen ID order.
+Incompatible and already-current screens are never canaries.
+If the canary size is not smaller than the eligible count, the deployment rolls out to every target at once.
+The next cohort starts once every canary has installed, or, for a download-only rollout, once every canary has verified the download and reports ready.
 
 After creation, Studio closes the workflow and opens the new deployment.
 Players retrieve artifacts from their paired Tilecast Server.

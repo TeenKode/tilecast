@@ -1,4 +1,11 @@
-import { Fragment, useState, type ReactElement, type ReactNode } from "react";
+import {
+  Fragment,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { MoreHorizontal } from "lucide-react";
 import { Button } from "../ui/button";
 import {
@@ -36,7 +43,14 @@ import {
   useAnyCoarsePointer,
   useFineHoverPointer,
 } from "../../hooks/use-media-query";
+import { usePhoneLayout } from "../../hooks/use-phone-layout";
+import {
+  presentationPath,
+  useNativePresentationResultsAvailable,
+  useOpenNativePresentationForResult,
+} from "../../native-presentation/openNativePresentation";
 import { ActionIcon } from "./actionIcons";
+import { actionMenuInputOf, chosenAction } from "./actionMenuInput";
 
 /**
  * Define semantic commands once; each surface presents the applicable set.
@@ -113,7 +127,9 @@ function ActionGroups({
   const label = (entry: StudioMenuEntry) => (
     <>
       {entry.icon && <ActionIcon token={entry.icon} />}
-      {entry.label}
+      <span className="min-w-0 flex-1 whitespace-normal wrap-anywhere">
+        {entry.label}
+      </span>
     </>
   );
   const command = (action: StudioAction) => (
@@ -125,7 +141,9 @@ function ActionGroups({
     >
       {label(action)}
       {surface === "dropdown" && action.shortcut && (
-        <DropdownMenuShortcut>{action.shortcut}</DropdownMenuShortcut>
+        <DropdownMenuShortcut className="shrink-0 whitespace-nowrap">
+          {action.shortcut}
+        </DropdownMenuShortcut>
       )}
     </Item>
   );
@@ -140,7 +158,10 @@ function ActionGroups({
                 <SubTrigger disabled={entry.disabled}>
                   {label(entry)}
                 </SubTrigger>
-                <SubContent aria-label={entry.label}>
+                <SubContent
+                  aria-label={entry.label}
+                  className="w-max min-w-[min(9rem,var(--available-width))] max-w-[min(20rem,var(--available-width))]"
+                >
                   {entry.items.map(command)}
                 </SubContent>
               </Sub>
@@ -154,49 +175,93 @@ function ActionGroups({
   );
 }
 
-function TouchActionGroups({ groups }: { groups: StudioActionGroup[] }) {
-  const label = (entry: StudioMenuEntry) => (
+/** The text and state of a command, as both touch surfaces draw it. */
+type TouchCommand = Pick<
+  StudioAction,
+  "id" | "label" | "icon" | "disabled" | "role"
+>;
+type TouchEntry =
+  | TouchCommand
+  | (Pick<StudioSubmenu, "id" | "label" | "icon" | "disabled"> & {
+      items: TouchCommand[];
+    });
+
+/**
+ * The large touch list of a phone drawer or a native sheet. It reports the
+ * command by its id, and the submenu id for a submenu command.
+ */
+export function TouchActionList({
+  groups,
+  onChoose,
+  closesDrawer = false,
+  disabled: allDisabled = false,
+}: {
+  groups: { actions: TouchEntry[] }[];
+  onChoose: (id: string, submenuId?: string) => void;
+  /** Each command also closes the drawer it is in. */
+  closesDrawer?: boolean;
+  disabled?: boolean;
+}) {
+  const label = (entry: TouchEntry) => (
     <>
       {entry.icon && <ActionIcon token={entry.icon} />}
-      {entry.label}
+      <span className="min-w-0 flex-1 whitespace-normal wrap-anywhere">
+        {entry.label}
+      </span>
     </>
   );
   const actionButton = (
-    action: StudioAction,
+    action: TouchCommand,
+    submenuId?: string,
     disabled = action.disabled ?? false,
-  ) => (
-    <DrawerClose
-      key={action.id}
-      render={
-        <Button
-          type="button"
-          variant={action.role === "destructive" ? "destructive" : "ghost"}
-          className="w-full justify-start"
-          disabled={disabled}
-        />
-      }
-      onClick={() => action.onSelect()}
-    >
-      {label(action)}
-    </DrawerClose>
-  );
+  ) => {
+    const props = {
+      type: "button" as const,
+      variant:
+        action.role === "destructive"
+          ? ("destructive" as const)
+          : ("ghost" as const),
+      className:
+        "h-auto min-h-11 w-full min-w-0 justify-start py-2 text-start whitespace-normal",
+      disabled: disabled || allDisabled,
+    };
+    const choose = () => onChoose(action.id, submenuId);
+    return closesDrawer ? (
+      <DrawerClose
+        key={action.id}
+        render={<Button {...props} />}
+        onClick={choose}
+      >
+        {label(action)}
+      </DrawerClose>
+    ) : (
+      <Button key={action.id} {...props} onClick={choose}>
+        {label(action)}
+      </Button>
+    );
+  };
 
   return (
-    <div className="grid min-h-0 gap-2 overflow-y-auto px-4 pb-4">
+    <div className="grid min-h-0 min-w-0 gap-2 overflow-y-auto overscroll-contain px-4 pb-4">
       {groups.map((group, index) => (
         <section
           key={group.actions.map((entry) => entry.id).join(":")}
-          className={index === 0 ? "grid gap-1" : "grid gap-1 border-t pt-2"}
+          className={
+            index === 0
+              ? "grid min-w-0 gap-1"
+              : "grid min-w-0 gap-1 border-t pt-2"
+          }
         >
           {group.actions.map((entry) =>
             "items" in entry ? (
-              <div key={entry.id} className="grid gap-1">
+              <div key={entry.id} className="grid min-w-0 gap-1">
                 <p className="flex min-h-8 items-center gap-2 px-2.5 text-xs font-medium text-muted-foreground">
                   {label(entry)}
                 </p>
                 {entry.items.map((action) =>
                   actionButton(
                     action,
+                    entry.id,
                     Boolean(entry.disabled || action.disabled),
                   ),
                 )}
@@ -212,61 +277,147 @@ function TouchActionGroups({ groups }: { groups: StudioActionGroup[] }) {
 }
 
 /**
- * A three-dot button with a Studio action menu. Renders nothing without
- * actions.
+ * A button with a Studio action menu: a three-dot icon by default, or a
+ * labeled button when `children` is given. Renders nothing without actions.
  */
 export function ActionMenuButton({
   label,
   actions,
   align = "end",
   variant = "outline",
-  size = "icon",
+  size,
+  disabled,
   triggerClassName,
   triggerIcon,
+  children,
 }: {
-  /** Accessibility label, for example "Actions for Lobby Screen". */
+  /**
+   * Names the menu and the touch drawer, for example "Actions for Lobby
+   * Screen". It is also the trigger's accessible name when the trigger has
+   * no visible text.
+   */
   label: string;
   actions: StudioActionGroup[];
   align?: "start" | "center" | "end";
-  variant?: "outline" | "ghost";
-  size?: "icon" | "icon-sm";
+  variant?: "default" | "outline" | "ghost";
+  /** `icon` by default; `default` by default when `children` is given. */
+  size?: "icon" | "icon-sm" | "default" | "sm";
+  disabled?: boolean;
   /** Extra classes for the trigger button, for example positioning. */
   triggerClassName?: string;
-  /** The trigger glyph. A horizontal ellipsis by default. */
+  /** The icon-only trigger glyph. A horizontal ellipsis by default. */
   triggerIcon?: ReactNode;
+  /** Visible trigger content. The visible text is the accessible name. */
+  children?: ReactNode;
 }) {
   const visible = actionsForSurface(actions, "dropdown");
-  const touch = useAnyCoarsePointer();
+  const coarse = useAnyCoarsePointer();
+  const canHover = useFineHoverPointer();
+  const phone = usePhoneLayout();
+  // Keep phone and touch-only workflows large; an iPad with a trackpad
+  // can use the anchored menu without giving up its coarse-pointer targets.
+  const showDrawer = coarse && (phone || !canHover);
+  // In the iOS app the touch menu is a native sheet, which also covers the
+  // app's tab bar. The drawer stays for a browser, an older app, and a page
+  // that is itself in a sheet.
+  const nativeSheet = useNativePresentationResultsAvailable();
+  const openForResult = useOpenNativePresentationForResult();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // The commands the menu offers now, for a choice that arrives later.
+  const current = useRef(visible);
+  useLayoutEffect(() => {
+    current.current = visible;
+  });
 
   if (visible.length === 0) return null;
 
-  const trigger = (
-    <Button variant={variant} size={size} className={triggerClassName} />
-  );
+  const labeled = children !== undefined;
+  const triggerProps = {
+    variant,
+    size: size ?? (labeled ? "default" : "icon"),
+    disabled,
+    className: triggerClassName,
+  } as const;
+  const trigger = <Button {...triggerProps} />;
+  const triggerLabel = labeled ? undefined : label;
+  const triggerContent = labeled
+    ? children
+    : (triggerIcon ?? <MoreHorizontal aria-hidden="true" />);
 
-  if (touch) {
+  if (showDrawer) {
+    const drawerContent = (
+      <DrawerContent aria-label={label}>
+        <DrawerHeader>
+          <DrawerTitle className="wrap-anywhere">{label}</DrawerTitle>
+        </DrawerHeader>
+        <TouchActionList
+          groups={visible}
+          closesDrawer
+          onChoose={(id, submenuId) =>
+            chosenAction(current.current, { id, submenuId })?.onSelect()
+          }
+        />
+      </DrawerContent>
+    );
+    if (nativeSheet) {
+      const openSheet = () => {
+        void openForResult({
+          path: presentationPath("action-menu"),
+          title: label,
+          size: "compact",
+          result: "action-selection",
+          input: actionMenuInputOf(label, current.current),
+          readOnly: true,
+        }).then((outcome) => {
+          if (outcome.status === "unavailable") {
+            setDrawerOpen(true);
+            return;
+          }
+          if (outcome.status !== "completed") return;
+          chosenAction(current.current, outcome.value)?.onSelect();
+        });
+      };
+      return (
+        <>
+          <Button
+            {...triggerProps}
+            type="button"
+            aria-label={triggerLabel}
+            aria-haspopup="dialog"
+            onClick={openSheet}
+          >
+            {triggerContent}
+          </Button>
+          <Drawer
+            showSwipeHandle
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+          >
+            {drawerContent}
+          </Drawer>
+        </>
+      );
+    }
     return (
-      <Drawer open={drawerOpen} onOpenChange={setDrawerOpen} showSwipeHandle>
-        <DrawerTrigger render={trigger} aria-label={label}>
-          {triggerIcon ?? <MoreHorizontal aria-hidden="true" />}
+      <Drawer showSwipeHandle>
+        <DrawerTrigger render={trigger} aria-label={triggerLabel}>
+          {triggerContent}
         </DrawerTrigger>
-        <DrawerContent aria-label={label}>
-          <DrawerHeader>
-            <DrawerTitle>{label}</DrawerTitle>
-          </DrawerHeader>
-          <TouchActionGroups groups={visible} />
-        </DrawerContent>
+        {drawerContent}
       </Drawer>
     );
   }
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={trigger} aria-label={label}>
-        {triggerIcon ?? <MoreHorizontal aria-hidden="true" />}
+      <DropdownMenuTrigger render={trigger} aria-label={triggerLabel}>
+        {triggerContent}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={align} aria-label={label}>
+      <DropdownMenuContent
+        align={align}
+        aria-label={label}
+        className="w-max min-w-[min(12rem,var(--available-width))] max-w-[min(20rem,var(--available-width))]"
+      >
         <ActionGroups groups={visible} surface="dropdown" />
       </DropdownMenuContent>
     </DropdownMenu>
@@ -315,7 +466,7 @@ export function ActionContextMenu({
         <ContextMenuGroup>
           {title ? (
             <>
-              <ContextMenuLabel className="max-w-52 truncate">
+              <ContextMenuLabel className="line-clamp-2 wrap-anywhere">
                 {title}
               </ContextMenuLabel>
               <ContextMenuSeparator />

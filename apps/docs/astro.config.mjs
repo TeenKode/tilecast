@@ -1,5 +1,7 @@
 // @ts-check
+import react from "@astrojs/react";
 import starlight from "@astrojs/starlight";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "astro/config";
 import starlightLlmsTxt from "starlight-llms-txt";
 import starlightPageContextAction from "starlight-page-context-action";
@@ -53,11 +55,24 @@ export default defineConfig({
     // In this npm workspace that name resolves to the root `cookie@0` that
     // another workspace needs, not Astro's own `cookie@2`. Bundling it keeps
     // Astro's version.
-    resolve: { noExternal: ["cookie"] },
+    //
+    // The plugin and Widget directories render Studio's catalog components.
+    // They are TypeScript source in this workspace, so Vite compiles them.
+    resolve: {
+      noExternal: ["cookie", "@tilecast/catalog", "@tilecast/ui"],
+      dedupe: ["react", "react-dom", "i18next", "react-i18next"],
+    },
+    // Runs only on the stylesheet of those pages. See src/catalog/catalog.css.
+    plugins: [tailwindcss()],
   },
   integrations: [
+    react(),
     starlight({
       title: "Tilecast Docs",
+      components: {
+        Header: "./src/components/Header.astro",
+        PageTitle: "./src/components/PageTitle.astro",
+      },
       description:
         "Install Tilecast, connect Tilecast Player to your displays, and publish content from Tilecast Studio.",
       plugins: [
@@ -67,9 +82,21 @@ export default defineConfig({
         // Engineering documents outside apps/docs are never included.
         starlightLlmsTxt({
           projectName: "Tilecast",
-          // Content collection IDs include the file extension.
-          exclude: ["404.md"],
+          // Entry IDs have no file extension (see docsCollectionLoader).
+          // This option applies only to llms-small.txt.
+          exclude: ["404"],
           optionalLinks: [
+            {
+              label: "Plugins",
+              url: "https://tilecast.org/plugins/",
+              description:
+                "Every plugin included with Tilecast or listed in the Marketplace.",
+            },
+            {
+              label: "Widgets",
+              url: "https://tilecast.org/widgets/",
+              description: "Every Widget you can put on a screen.",
+            },
             {
               label: "Tilecast repository",
               url: "https://github.com/gbyo/tilecast",
@@ -133,16 +160,16 @@ export default defineConfig({
       },
       head: [
         { tag: "link", attrs: { rel: "sitemap", href: "/sitemap-index.xml" } },
-        { tag: "script", content: syncTokenTheme },
         {
-          tag: "script",
-          attrs: { type: "text/javascript" },
-          content: `(function(c,l,a,r,i,t,y){
-    c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
-    t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
-    y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
-})(window, document, "clarity", "script", "ysr2mieho2");`,
+          tag: "link",
+          attrs: {
+            rel: "alternate",
+            type: "application/rss+xml",
+            title: "Tilecast News",
+            href: "/rss.xml",
+          },
         },
+        { tag: "script", content: syncTokenTheme },
       ],
       // The sidebar is a curated task map, not a table of contents. Each
       // group lists a section hub first, then a few direct links. Deeper
@@ -150,13 +177,20 @@ export default defineConfig({
       // See README.md before you add an entry.
       sidebar: [
         { label: "Home", slug: "index" },
+        { label: "News", link: "/news/" },
         {
           label: "Start here",
           collapsed: true,
           items: [
             { slug: "getting-started" },
+            { slug: "download" },
             { label: "Find the right setup", slug: "setup" },
+            {
+              label: "Choose an installation method",
+              slug: "setup/installation-methods",
+            },
             { label: "Install Tilecast", slug: "installation" },
+            { label: "Self-hosted app platforms", slug: "setup/app-platforms" },
             { slug: "setup/choose-a-server" },
             { slug: "setup/network-readiness" },
             {
@@ -165,6 +199,8 @@ export default defineConfig({
             },
           ],
         },
+        { slug: "guides" },
+        { label: "Calculators", slug: "tools" },
         {
           label: "Create & publish",
           collapsed: true,
@@ -178,6 +214,7 @@ export default defineConfig({
             { label: "Campaigns", slug: "campaigns" },
             { label: "Review & forms", slug: "studio/review-and-forms" },
             { label: "iPhone & iPad app", slug: "studio/ios-app" },
+            { label: "Apple Watch", slug: "studio/apple-watch" },
           ],
         },
         {
@@ -270,6 +307,10 @@ export default defineConfig({
             {
               label: "External packages",
               slug: "developers/external-packages",
+            },
+            {
+              label: "Package versions and capabilities",
+              slug: "developers/package-reference",
             },
             { label: "iOS development", slug: "developers/ios-app" },
             { label: "Releasing Tilecast", slug: "developers/releasing" },

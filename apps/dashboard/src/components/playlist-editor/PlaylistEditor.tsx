@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useHasManagedPresentations } from "../ManagedPresentation";
 import { playlistKeys, playlistQueries } from "../../data/playlists";
-import { PanelsTopLeft } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -10,35 +10,15 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
+import { useConfirm } from "../ConfirmDialog";
 import { Alert, AlertDescription } from "../ui/alert";
-import { Button } from "../ui/button";
 import { useNavigationWarning } from "../../settings/useNavigationWarning";
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from "../ui/resizable";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
-import { Item, ItemContent, ItemGroup, ItemMedia, ItemTitle } from "../ui/item";
 import { ScrollArea } from "../ui/scroll-area";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
 import {
   Sheet,
   SheetContent,
@@ -49,6 +29,7 @@ import {
 import {
   Drawer,
   DrawerContent,
+  DrawerClose,
   DrawerDescription,
   DrawerHeader,
   DrawerTitle,
@@ -65,8 +46,17 @@ import { api } from "../../api/client";
 import { apiErrorMessage } from "../../i18n";
 import { toast } from "../ui/toast";
 import { useAuth } from "../../auth/AuthProvider";
-import { ContentPicker, type ContentPickerResult } from "../content-picker";
-import { UsedByPanel } from "../../content/UsedByPanel";
+import {
+  ContentPicker,
+  PlaylistPicker,
+  type ContentPickerResult,
+} from "../content-picker";
+import { PlaylistUsagePanel } from "./PlaylistUsagePanel";
+import { usePlaylistDetailsDraft } from "./usePlaylistDetailsDraft";
+import {
+  presentationPath,
+  useOpenNativeWorkflow,
+} from "../../native-presentation/openNativePresentation";
 import { PlaylistRevisionsPanel } from "../PlaylistRevisionsPanel";
 import { useDesktopLayout } from "../../hooks/use-desktop-layout";
 import {
@@ -102,6 +92,7 @@ import { hasCapability } from "../../auth/capabilities";
 
 export function PlaylistEditorPage() {
   const { t } = useTranslation(["playlists", "common"]);
+  const { t: tReview } = useTranslation("review");
   const openPlaylistPreview = useOpenPlaylistPreview();
   const { id = "" } = useParams();
   const auth = useAuth();
@@ -110,33 +101,34 @@ export function PlaylistEditorPage() {
   // Publishing directly needs playlist.publish; an author without it submits
   // the draft for review instead.
   const canPublish = hasCapability(auth.status, "playlist.publish");
+  const canReadWidgets = hasCapability(auth.status, "widget.read");
+  // Composing a legacy managed presentation is offered only while one
+  // remains; new package content is an ordinary Widget.
+  const canAddManaged = useHasManagedPresentations(canReadWidgets);
   const canSubmit = canPublish || canManage;
   const navigate = useNavigate();
   const client = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const query = useQuery(playlistQueries.detail(id));
 
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [metadataDirty, setMetadataDirty] = useState(false);
-  const [tagRuleDirty, setTagRuleDirty] = useState(false);
   const [picker, setPicker] = useState(false);
   const [layoutPicker, setLayoutPicker] = useState(false);
+  const [managedPicker, setManagedPicker] = useState(false);
+  const [layoutPickerSession, setLayoutPickerSession] = useState(0);
+  const [addingLayout, setAddingLayout] = useState(false);
+  const addingLayoutRef = useRef(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailsTab, setDetailsTab] = useState<PlaylistDetailsTab>("general");
   const [itemInspectorOpen, setItemInspectorOpen] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<string>();
   const [draggedItemId, setDraggedItemId] = useState<string>();
-  const [sourceType, setSourceType] = useState<"static" | "tag">("static");
-  const [tagMatch, setTagMatch] = useState<"any" | "all">("any");
-  const [tagIds, setTagIds] = useState<string[]>([]);
-  const [tagImageSeconds, setTagImageSeconds] = useState(10);
   const desktop = useDesktopLayout();
   const [addFailure, setAddFailure] = useState("");
   const [editorError, setEditorError] = useState("");
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [removingItemId, setRemovingItemId] = useState<string>();
+  const [itemWrites, setItemWrites] = useState(0);
+  const [addWrites, setAddWrites] = useState(0);
+  const { confirm, dialog: confirmDialog } = useConfirm();
   // The last inspector width a user chose, restored when the pane reopens.
   const inspectorSize = useRef(32);
   const reorderPending = useRef(0);
@@ -144,28 +136,37 @@ export function PlaylistEditorPage() {
   const [chrome, setChrome] = useState<HTMLDivElement | null>(null);
   const editorHeight = useViewportFillHeight(desktop ? chrome : null);
 
-  const layouts = useQuery({
-    queryKey: ["layouts", "playlist-items"],
-    queryFn: () => api.layouts(""),
-  });
   const tags = useQuery({
     queryKey: ["content-tags"],
     queryFn: api.contentTags,
   });
 
-  useEffect(() => {
-    if (!query.data) return;
-    if (!metadataDirty) {
-      setName(query.data.name);
-      setDescription(query.data.description);
-    }
-    if (!tagRuleDirty) {
-      setSourceType(query.data.sourceType ?? "static");
-      setTagMatch(query.data.tagRule?.match ?? "any");
-      setTagIds(query.data.tagRule?.tags.map((tag) => tag.id) ?? []);
-      setTagImageSeconds((query.data.tagRule?.imageDurationMs ?? 10000) / 1000);
-    }
-  }, [metadataDirty, query.data, tagRuleDirty]);
+  const {
+    name,
+    description,
+    metadataDirty,
+    tagRuleDirty,
+    sourceType,
+    tagMatch,
+    tagIds,
+    tagImageSeconds,
+    setName,
+    setDescription,
+    setMetadataDirty,
+    setTagRuleDirty,
+    setSourceType,
+    setTagMatch,
+    setTagIds,
+    setTagImageSeconds,
+    save,
+    saveTagRule,
+  } = usePlaylistDetailsDraft({
+    id,
+    csrf,
+    playlist: query.data,
+    onError: setEditorError,
+  });
+  const openNativeWorkflow = useOpenNativeWorkflow();
 
   const dirty = metadataDirty || tagRuleDirty;
   // Selection and return-flow state live outside the path, so only a path
@@ -187,58 +188,37 @@ export function PlaylistEditorPage() {
   const update = (playlist: Playlist) =>
     client.setQueryData(playlistQueries.detail(id).queryKey, playlist);
 
-  const save = useMutation({
-    mutationFn: () => api.updatePlaylist(id, { name, description }, csrf),
-    onSuccess: (playlist) => {
-      toast.add({ title: t("editor.toasts.detailsSaved"), type: "success" });
-      update(playlist);
-      setMetadataDirty(false);
-      setEditorError("");
-    },
-    onError: (error) => setEditorError(apiErrorMessage(error)),
-  });
-
-  const saveTagRule = useMutation({
-    mutationFn: () =>
-      api.setPlaylistTagRule(
-        id,
-        {
-          enabled: sourceType === "tag",
-          match: tagMatch,
-          imageDurationMs: Math.round(tagImageSeconds * 1000),
-          tagIds,
-        },
-        csrf,
-      ),
-    onSuccess: (playlist) => {
-      toast.add({ title: t("editor.toasts.sourceSaved"), type: "success" });
-      update(playlist);
-      setTagRuleDirty(false);
-      setEditorError("");
-    },
-    onError: (error) => setEditorError(apiErrorMessage(error)),
-  });
-
   const publish = useMutation({
     mutationFn: () => {
-      const expectedRevision = query.data?.draftRevision ?? 0;
+      const expectedRevision =
+        client.getQueryData<Playlist>(playlistKeys.detail(id))?.draftRevision ??
+        query.data?.draftRevision ??
+        0;
       return canPublish
         ? api.publishPlaylist(id, expectedRevision, csrf)
         : api.submitContent("playlist", id, csrf, undefined, expectedRevision);
     },
-    onSuccess: () => {
+    onSuccess: async (result) => {
+      // Publish permission does not bypass the organization review policy.
+      const submission = "submission" in result ? result.submission : result;
+      const published = submission.status === "published";
       toast.add({
-        title: canPublish
+        title: published
           ? t("editor.toasts.published")
           : t("editor.toasts.submitted"),
+        description: tReview("submissions.detail.coverage", {
+          screens: submission.affectedScreenCount,
+          locations: submission.affectedLocationCount,
+        }),
         type: "success",
       });
-      void client.invalidateQueries({ queryKey: playlistKeys.detail(id) });
-      void client.invalidateQueries({ queryKey: playlistKeys.all });
-      void client.invalidateQueries({ queryKey: ["content-submissions"] });
-      void client.invalidateQueries({
-        queryKey: ["content-history", "playlist", id],
-      });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: playlistKeys.all }),
+        client.invalidateQueries({ queryKey: ["content-submissions"] }),
+        client.invalidateQueries({
+          queryKey: ["content-history", "playlist", id],
+        }),
+      ]);
     },
   });
 
@@ -246,6 +226,8 @@ export function PlaylistEditorPage() {
     mutationFn: () => api.duplicatePlaylist(id, csrf),
     onSuccess: (playlist) => {
       toast.add({ title: t("editor.toasts.duplicated"), type: "success" });
+      void client.invalidateQueries({ queryKey: playlistKeys.libraries() });
+      void client.invalidateQueries({ queryKey: playlistKeys.lists() });
       void navigate(`/playlists/${playlist.id}`);
     },
   });
@@ -253,6 +235,11 @@ export function PlaylistEditorPage() {
     mutationFn: () => api.deletePlaylist(id, csrf),
     onSuccess: () => {
       toast.add({ title: t("editor.toasts.deleted"), type: "success" });
+      // Drop the deleted playlist's own entry so nothing refetches it, then
+      // refresh the lists that still show it.
+      client.removeQueries({ queryKey: playlistKeys.detail(id) });
+      void client.invalidateQueries({ queryKey: playlistKeys.libraries() });
+      void client.invalidateQueries({ queryKey: playlistKeys.lists() });
       setMetadataDirty(false);
       setTagRuleDirty(false);
       departing.current = true;
@@ -264,7 +251,7 @@ export function PlaylistEditorPage() {
   // latest unsaved input for its item, because the inspector builds it from
   // the item as last rendered, which may predate an edit still in flight.
   const itemDrafts = useRef(new Map<string, PlaylistItemInput>());
-  const itemQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const itemQueue = useRef<Promise<unknown> | null>(null);
   const editItem = (item: PlaylistItem, edited: PlaylistItemInput) => {
     const input = mergeItemEdit(
       itemInput(item),
@@ -272,18 +259,22 @@ export function PlaylistEditorPage() {
       itemDrafts.current.get(item.id),
     );
     itemDrafts.current.set(item.id, input);
-    itemQueue.current = itemQueue.current.then(async () => {
-      const latest = itemDrafts.current.get(item.id);
-      if (latest !== input) return;
-      try {
-        await updateItem.mutateAsync({ itemId: item.id, input });
-      } catch {
-        // onError reports it; later edits still run.
-      } finally {
-        if (itemDrafts.current.get(item.id) === input)
-          itemDrafts.current.delete(item.id);
-      }
-    });
+    setItemWrites((count) => count + 1);
+    itemQueue.current = (itemQueue.current ?? Promise.resolve()).then(
+      async () => {
+        try {
+          const latest = itemDrafts.current.get(item.id);
+          if (latest !== input) return;
+          await updateItem.mutateAsync({ itemId: item.id, input });
+        } catch {
+          // onError reports it; later edits still run.
+        } finally {
+          if (itemDrafts.current.get(item.id) === input)
+            itemDrafts.current.delete(item.id);
+          setItemWrites((count) => count - 1);
+        }
+      },
+    );
   };
 
   const updateItem = useMutation({
@@ -366,6 +357,15 @@ export function PlaylistEditorPage() {
   });
 
   const add = async (selected: Asset[]): Promise<ContentPickerResult> => {
+    setAddWrites((count) => count + 1);
+    try {
+      return await addAssets(selected);
+    } finally {
+      setAddWrites((count) => count - 1);
+    }
+  };
+
+  const addAssets = async (selected: Asset[]): Promise<ContentPickerResult> => {
     if (!query.data) return { failures: [] };
     const failures: ContentPickerResult["failures"] = [];
     const items = query.data.items ?? [];
@@ -438,14 +438,24 @@ export function PlaylistEditorPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canManage, searchParams]);
 
-  const addLayout = async (layoutId: string) => {
+  const addPresentation = async (
+    reference: { layoutId: string } | { assetId: string },
+  ) => {
+    if (addingLayoutRef.current) return;
+    addingLayoutRef.current = true;
+    setAddWrites((count) => count + 1);
+    setAddingLayout(true);
+    setAddFailure("");
     try {
       const items = query.data?.items ?? [];
-      const authoring = playlistAuthoringDefaults(items, "layout");
+      const authoring = playlistAuthoringDefaults(
+        items,
+        "layoutId" in reference ? "layout" : "widget",
+      );
       const next = await api.addPlaylistItem(
         id,
         {
-          layoutId,
+          ...reference,
           durationMs: 30000,
           fitMode: "contain",
           transition: authoring.transition,
@@ -460,14 +470,25 @@ export function PlaylistEditorPage() {
       );
       update(next);
       setLayoutPicker(false);
+      setManagedPicker(false);
       setAddFailure("");
-      toast.add({ title: t("editor.toasts.layoutAdded"), type: "success" });
+      toast.add({
+        title:
+          "layoutId" in reference
+            ? t("editor.toasts.layoutAdded")
+            : t("editor.toasts.itemsAdded", { count: 1 }),
+        type: "success",
+      });
     } catch (error) {
       setAddFailure(
         error instanceof Error
           ? apiErrorMessage(error)
           : t("editor.layoutAddError"),
       );
+    } finally {
+      setAddWrites((count) => count - 1);
+      addingLayoutRef.current = false;
+      setAddingLayout(false);
     }
   };
 
@@ -538,34 +559,121 @@ export function PlaylistEditorPage() {
   }
 
   const playlist = query.data;
+  const savingDraft =
+    save.isPending ||
+    saveTagRule.isPending ||
+    itemWrites > 0 ||
+    addWrites > 0 ||
+    updateItem.isPending ||
+    deleteItem.isPending ||
+    reorder.isPending ||
+    bulkUpdate.isPending;
   const items = playlist.items ?? [];
   const commonTransition = playlistTransition(items);
   const imageDuration = playlistImageDuration(items);
   const editableTimeline = canManage && sourceType === "static";
   const selectedItem = items.find((item) => item.id === selectedItemId);
   const selectedIndex = selectedItem ? items.indexOf(selectedItem) : -1;
-  const removingItem = items.find((item) => item.id === removingItemId);
-  const publishedLayouts = (layouts.data?.items ?? []).filter(
-    (layout) => layout.publishedRevision,
-  );
+  const requestRemoveItem = async (itemId: string) => {
+    const item = items.find((candidate) => candidate.id === itemId);
+    if (!item) return;
+    const confirmed = await confirm({
+      title: t("inspector.removeTitle", { name: item.assetName }),
+      body: t("inspector.removeDescription"),
+      action: t("inspector.removeItem"),
+      destructive: true,
+    });
+    if (confirmed) deleteItem.mutate(itemId);
+  };
+  const requestDelete = async () => {
+    const confirmed = await confirm({
+      title: t("editor.deleteTitle", { name: playlist.name }),
+      body: t("editor.deleteDescription"),
+      action: t("editor.deleteConfirm"),
+      destructive: true,
+    });
+    if (confirmed && !remove.isPending) remove.mutate();
+  };
+
+  // The native page has its own query cache. Do not hand off a playlist
+  // while an edit or a server write still belongs to this editor.
+  const canHandOff = () =>
+    !dirty &&
+    !save.isPending &&
+    !saveTagRule.isPending &&
+    itemDrafts.current.size === 0 &&
+    reorderPending.current === 0 &&
+    !publish.isPending &&
+    !duplicate.isPending &&
+    !remove.isPending &&
+    !updateItem.isPending &&
+    !deleteItem.isPending &&
+    !bulkUpdate.isPending &&
+    !addingLayoutRef.current &&
+    !picker &&
+    !layoutPicker &&
+    !managedPicker;
 
   const openHistory = () => {
-    setHistoryOpen(true);
-    setDetailsOpen(false);
-    setItemInspectorOpen(false);
+    const fallback = () => {
+      setHistoryOpen(true);
+      setDetailsOpen(false);
+      setItemInspectorOpen(false);
+    };
+    if (!canHandOff()) {
+      fallback();
+      return;
+    }
+    openNativeWorkflow(
+      {
+        path: presentationPath("playlist-history", id),
+        title: t("editor.historyTitle"),
+        size: "full",
+      },
+      fallback,
+    );
   };
   const openDetails = (tab: PlaylistDetailsTab = "general") => {
-    setDetailsTab(tab);
-    setDetailsOpen(true);
-    setHistoryOpen(false);
-    setItemInspectorOpen(false);
+    const fallback = () => {
+      setDetailsTab(tab);
+      setDetailsOpen(true);
+      setHistoryOpen(false);
+      setItemInspectorOpen(false);
+    };
+    if (!canHandOff()) {
+      fallback();
+      return;
+    }
+    openNativeWorkflow(
+      {
+        path: presentationPath("playlist-details", id, tab),
+        title: t("details.title"),
+        size: "full",
+      },
+      fallback,
+    );
   };
   const selectItem = (itemId: string) => {
-    setSelectedItemId(itemId);
-    setItemInspectorOpen(true);
-    setHistoryOpen(false);
-    setDetailsOpen(false);
-    setEditorError("");
+    const fallback = () => {
+      setSelectedItemId(itemId);
+      setItemInspectorOpen(true);
+      setHistoryOpen(false);
+      setDetailsOpen(false);
+      setEditorError("");
+    };
+    const item = items.find((entry) => entry.id === itemId);
+    if (desktop || !item || !canHandOff()) {
+      fallback();
+      return;
+    }
+    openNativeWorkflow(
+      {
+        path: presentationPath("playlist-item", id, itemId),
+        title: item.assetName,
+        size: "compact",
+      },
+      fallback,
+    );
   };
   // Closing the inline inspector returns focus to the row it described.
   const closeInlineInspector = () => {
@@ -585,8 +693,13 @@ export function PlaylistEditorPage() {
     setAddFailure("");
     setPicker(true);
   };
+  const openManagedPicker = () => {
+    setAddFailure("");
+    setManagedPicker(true);
+  };
   const openLayoutPicker = () => {
     setAddFailure("");
+    setLayoutPickerSession((session) => session + 1);
     setLayoutPicker(true);
   };
   const inspectorProps = selectedItem && {
@@ -614,8 +727,10 @@ export function PlaylistEditorPage() {
       emptyAction={
         editableTimeline ? (
           <PlaylistAddButton
+            disabled={addWrites > 0 || publish.isPending}
             onAddContent={openPicker}
             onAddLayout={openLayoutPicker}
+            onAddManaged={canAddManaged ? openManagedPicker : undefined}
           />
         ) : undefined
       }
@@ -633,7 +748,7 @@ export function PlaylistEditorPage() {
         );
       }}
       onRemove={(itemId) => {
-        if (editableTimeline) setRemovingItemId(itemId);
+        if (editableTimeline) void requestRemoveItem(itemId);
       }}
       onDragStart={setDraggedItemId}
       onDragEnd={() => setDraggedItemId(undefined)}
@@ -641,39 +756,7 @@ export function PlaylistEditorPage() {
     />
   );
 
-  const usage = (
-    <UsedByPanel
-      emptyMessage={t("editor.usage.empty")}
-      groups={[
-        {
-          label: t("editor.usage.groups.layouts"),
-          items: (playlist.layoutUsage ?? []).map((layout) => ({
-            id: layout.id,
-            name: layout.name,
-            hint: layout.published
-              ? t("editor.usage.publishedHint")
-              : t("editor.usage.draftHint"),
-          })),
-          to: (layoutId) => `/layouts/${layoutId}`,
-        },
-        {
-          label: t("editor.usage.groups.screens"),
-          items: playlist.usage?.screens ?? [],
-          to: (screenId) => `/screens/${screenId}`,
-        },
-        {
-          label: t("editor.usage.groups.schedules"),
-          items: playlist.usage?.schedules ?? [],
-          to: (scheduleId) => `/schedules/${scheduleId}`,
-        },
-        {
-          label: t("editor.usage.groups.campaigns"),
-          items: playlist.usage?.campaigns ?? [],
-          to: (campaignId) => `/campaigns/${campaignId}`,
-        },
-      ]}
-    />
-  );
+  const usage = <PlaylistUsagePanel playlist={playlist} />;
 
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-5">
@@ -687,12 +770,22 @@ export function PlaylistEditorPage() {
           canSubmit={canSubmit}
           canPublish={canPublish}
           publishPending={publish.isPending}
+          savingDraft={savingDraft}
+          unsavedDetails={metadataDirty || tagRuleDirty}
+          unsavedDetailsLabel={
+            metadataDirty ? t("details.saveDetails") : t("details.saveSource")
+          }
+          onResolveDetails={() =>
+            openDetails(metadataDirty ? "general" : "source")
+          }
           onPreview={() => openPlaylistPreview(playlist)}
-          onPublish={() => publish.mutate()}
+          onPublish={() => {
+            if (!savingDraft && !dirty && !publish.isPending) publish.mutate();
+          }}
           onOpenHistory={openHistory}
           onOpenDetails={() => openDetails()}
           onDuplicate={() => duplicate.mutate()}
-          onDelete={() => setConfirmingDelete(true)}
+          onDelete={() => void requestDelete()}
         />
 
         {(playlist.warnings.length > 0 ||
@@ -732,12 +825,14 @@ export function PlaylistEditorPage() {
           transition={commonTransition}
           imageDuration={imageDuration}
           pending={bulkUpdate.isPending}
+          addPending={addWrites > 0 || publish.isPending}
           onTransitionChange={(transition) => bulkUpdate.mutate({ transition })}
           onImageDurationChange={(seconds) =>
             bulkUpdate.mutate({ durationMs: Math.round(seconds * 1000) })
           }
           onAddContent={openPicker}
           onAddLayout={openLayoutPicker}
+          onAddManaged={canAddManaged ? openManagedPicker : undefined}
           onEditSource={() => openDetails("source")}
         />
       </div>
@@ -848,6 +943,9 @@ export function PlaylistEditorPage() {
               <DrawerDescription>
                 {t("editor.historyDescription")}
               </DrawerDescription>
+              <DrawerClose className="self-end cursor-pointer rounded-md px-3 py-2 text-sm font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring any-pointer-coarse:min-h-11">
+                {t("common:actions.close")}
+              </DrawerClose>
             </DrawerHeader>
             <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
               <PlaylistRevisionsPanel
@@ -928,126 +1026,49 @@ export function PlaylistEditorPage() {
         }
       />
 
-      <Dialog
+      <PlaylistPicker
+        key={layoutPickerSession}
         open={layoutPicker}
-        onOpenChange={(open) => {
-          if (!open) setLayoutPicker(false);
+        allowedKinds={["layout"]}
+        title={t("editor.addLayoutTitle")}
+        description={t("editor.addLayoutDescription")}
+        confirmLabel={t("editor.pickerConfirm")}
+        confirming={addingLayout}
+        confirmError={addFailure}
+        onConfirm={(choice) => {
+          if (choice.kind === "layout")
+            void addPresentation({ layoutId: choice.layout.id });
         }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("editor.addLayoutTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("editor.addLayoutDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          {publishedLayouts.length > 0 ? (
-            <ItemGroup className="gap-1">
-              {publishedLayouts.map((layout) => (
-                <Item
-                  key={layout.id}
-                  role="listitem"
-                  size="sm"
-                  variant="outline"
-                  render={
-                    <button
-                      type="button"
-                      onClick={() => void addLayout(layout.id)}
-                    />
-                  }
-                  className="text-left hover:bg-muted"
-                >
-                  <ItemMedia variant="icon">
-                    <PanelsTopLeft aria-hidden="true" />
-                  </ItemMedia>
-                  <ItemContent>
-                    <ItemTitle>{layout.name}</ItemTitle>
-                  </ItemContent>
-                </Item>
-              ))}
-            </ItemGroup>
-          ) : (
-            <Empty className="border border-dashed py-8">
-              <EmptyHeader>
-                <EmptyTitle>{t("editor.noPublishedLayoutsTitle")}</EmptyTitle>
-                <EmptyDescription>
-                  {t("editor.noPublishedLayouts")}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setLayoutPicker(false)}
-            >
-              {t("common:actions.cancel")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        onClose={() => {
+          if (!addingLayoutRef.current) setLayoutPicker(false);
+        }}
+      />
 
-      <AlertDialog
-        open={removingItem != null}
-        onOpenChange={(open) => {
-          if (!open) setRemovingItemId(undefined);
+      <PlaylistPicker
+        open={managedPicker && canReadWidgets}
+        managedOnly
+        title={t("editor.addManagedTitle")}
+        description={t("editor.addManagedDescription")}
+        confirmLabel={t("editor.pickerConfirm")}
+        confirming={addingLayout}
+        confirmError={addFailure}
+        onConfirm={(choice) => {
+          if (!canReadWidgets || choice.kind !== "playlist") return;
+          const items = choice.playlist.items ?? [];
+          const item = items[0];
+          // Reuse the live backing Widget, with this playlist's independent timing.
+          if (items.length !== 1 || item?.assetType !== "widget") {
+            setAddFailure(t("editor.managedUnavailable"));
+            return;
+          }
+          void addPresentation({ assetId: item.assetId });
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("inspector.removeTitle", { name: removingItem?.assetName })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("inspector.removeDescription")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common:actions.cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                if (removingItemId) deleteItem.mutate(removingItemId);
-                setRemovingItemId(undefined);
-              }}
-            >
-              {t("inspector.removeItem")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onClose={() => {
+          if (!addingLayoutRef.current) setManagedPicker(false);
+        }}
+      />
 
-      <AlertDialog
-        open={confirmingDelete}
-        onOpenChange={(open) => {
-          if (!open) setConfirmingDelete(false);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("editor.deleteTitle", { name: playlist.name })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("editor.deleteDescription")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common:actions.cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => {
-                setConfirmingDelete(false);
-                remove.mutate();
-              }}
-            >
-              {t("editor.deleteConfirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {confirmDialog}
     </section>
   );
 }

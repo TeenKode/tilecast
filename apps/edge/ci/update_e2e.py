@@ -64,7 +64,9 @@ SOCKET = "/run/tilecast-edge-update/update.sock"
 GUARD_SERVICE = "/etc/systemd/system/tilecast-edge-update-guard.service"
 GUARD_TIMER = "/etc/systemd/system/tilecast-edge-update-guard.timer"
 EDGE_UNITS = ("tilecast-edge.service", "tilecast-web-renderer.service", "tilecast-renderer.service")
-INTRODUCED_UNITS = ("tilecast-airplay.service", "tilecast-airplay.socket", "tilecast-networkd.service")
+DISPLAY_OWNERSHIP_UNIT = "tilecast-edge-display-ownership.service"
+INTRODUCED_UNITS = ("tilecast-airplay.service", "tilecast-airplay.socket", "tilecast-networkd.service",
+                    DISPLAY_OWNERSHIP_UNIT)
 ARCH = os.uname().machine
 # The exact bytes of the 0.2.0 field workaround as it was deployed.
 FIELD = os.path.join(EDGE, "tilecast-edge-update", "tests", "field-workaround")
@@ -215,7 +217,17 @@ def units_match(version):
                           "tilecast-edge-update.service", "tilecast-edge-update.socket")]
     pairs += [(f"{release}/tmpfiles.d/tilecast-edge.conf", "/usr/lib/tmpfiles.d/tilecast-edge.conf"),
               (f"{release}/sysusers.d/tilecast-edge.conf", "/usr/lib/sysusers.d/tilecast-edge.conf")]
+    # The repair must be installed from the signed candidate, not merely
+    # present in the source tree. Older fixtures intentionally lack it.
+    repair_source = f"{release}/systemd/{DISPLAY_OWNERSHIP_UNIT}"
+    repair_installed = f"/etc/systemd/system/{DISPLAY_OWNERSHIP_UNIT}"
+    if os.path.exists(repair_source):
+        pairs.append((repair_source, repair_installed))
+    elif os.path.lexists(repair_installed):
+        return f"{repair_installed} survived switching to a release without it"
     for source, installed in pairs:
+        if not os.path.isfile(installed):
+            return f"{installed} is missing"
         with open(source, "rb") as a, open(installed, "rb") as b:
             if a.read() != b.read():
                 return f"{installed} differs from {source}"
@@ -300,17 +312,21 @@ def assert_guard_disarmed(context):
     assert timer == "inactive", f"{context}: guard timer {timer}"
 
 
-def helper_request(request, user=None):
-    """Sends one request on the helper socket from a transient unit that is
-    not tilecast-edge.service, as the renderer or another root process would."""
-    code = ("import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); "
-            "s.sendall(sys.argv[2].encode()+b'\\n'); print(s.makefile().readline().strip())")
+def helper_refusal(user=None):
+    """Read the rejection from a transient unit outside tilecast-edge.service.
+
+    Peer policy runs before request parsing. Writing a request can race the
+    helper closing the rejected connection and lose the refusal.
+    """
+    code = ("import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(10); "
+            "s.connect(sys.argv[1]); print(s.makefile().readline().strip())")
     argv = ["systemd-run", "--wait", "--pipe", "--quiet", "--collect"]
     if user:
         argv += [f"--uid={user}"]
-    result = subprocess.run(argv + ["/usr/bin/python3", "-c", code, SOCKET, json.dumps(request)],
+    result = subprocess.run(argv + ["/usr/bin/python3", "-c", code, SOCKET],
                             capture_output=True, text=True, timeout=60)
-    return json.loads(result.stdout.strip() or "{}")
+    assert result.returncode == 0, f"helper refusal probe failed: {result.stderr}"
+    return json.loads(result.stdout.strip())
 
 
 def assert_helper_boundary(context):
@@ -320,7 +336,7 @@ def assert_helper_boundary(context):
     assert (uid, gid, mode) == (0, os.stat("/var/lib/tilecast-edge").st_gid, "0o660"), (uid, gid, mode)
     assert mode_of(os.path.dirname(SOCKET))[2] == "0o755"
     for user in ("tilecast", None):
-        answer = helper_request({"op": "status"}, user)
+        answer = helper_refusal(user)
         assert answer == {"ok": False, "code": "peer_not_allowed"}, f"{context}: {user or 'root'}: {answer}"
     socket_props = show("tilecast-edge-update.socket", "ActiveState", "UnitFileState")
     assert socket_props == {"ActiveState": "active", "UnitFileState": "enabled"}, socket_props
@@ -465,6 +481,7 @@ def stage_tree(version, bin_dir, out):
         "--bin-dir", bin_dir, "--renderer", os.path.join(m.RENDERER_BUILD, "tilecast-renderer-wpe"),
         "--web-renderer", os.path.join(m.WEB_BUILD, "tilecast-web-renderer-wpe"),
         "--session-bridge", os.path.join(m.BRIDGE_BUILD, "tilecast-session-bridge"),
+        "--wayland-connector", os.path.join(m.BRIDGE_BUILD, "tilecast-wayland-connector"),
         "--gst-plugin-dir", os.path.join(m.RENDERER_BUILD, "gstreamer-1.0"), "--runtime-dir", m.RUNTIME,
         "--uxplay-dir", m.stage_uxplay_inputs(),
         "--sbom", sbom, "--wpe-version", wpe, "--base-distribution", "debian-sid-ci", stdout=subprocess.DEVNULL)
@@ -478,6 +495,22 @@ def stage_tree(version, bin_dir, out):
         manifest = json.load(handle)
     if version in ("0.2.0", "0.5.0"):
         m.remove_optional_services_from_fixture(out, manifest)
+        # Model the published pre-repair package: neither the oneshot nor
+        # the renderer dependency existed. Keep the signed inventory exact.
+        repair = f"packaging/systemd/{DISPLAY_OWNERSHIP_UNIT}"
+        os.remove(os.path.join(out, repair))
+        manifest["files"] = [entry for entry in manifest["files"] if entry["path"] != repair]
+        renderer_unit = "packaging/systemd/tilecast-renderer.service"
+        renderer_path = os.path.join(out, renderer_unit)
+        with open(renderer_path, "rb") as handle:
+            data = handle.read()
+        dependency = f" {DISPLAY_OWNERSHIP_UNIT}".encode()
+        assert data.count(dependency) == 2, "expected After and Wants dependencies"
+        data = data.replace(dependency, b"")
+        with open(renderer_path, "wb") as handle:
+            handle.write(data)
+        entry = next(entry for entry in manifest["files"] if entry["path"] == renderer_unit)
+        entry.update(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
     if version in ("0.3.0", "0.4.0"):
         manifest["minimumUpdaterVersion"] = "0.2.0"
     with open(os.path.join(out, unit), "rb") as handle:
@@ -699,6 +732,10 @@ def update_success():
     assert os.path.isdir(f"{INSTALL}/0.1.0"), "0.1.0 is retained"
     helper = json.loads(output(f"{INSTALL}/current/bin/tilecast-edge-update", "status"))
     assert {"0.1.0", "0.2.0"} <= set(helper["installed"]) and helper["current"]["versionName"] == "0.2.0", helper
+    assert os.path.isfile(f"{INSTALL}/current/share/tilecast/desktop/tilecast-renderer.service")
+    assert not os.path.lexists("/etc/systemd/system/tilecast-renderer.socket")
+    assert not os.path.lexists("/etc/systemd/user/tilecast-wayland-connector.service")
+    assert "--platform=wayland" not in show("tilecast-renderer.service", "ExecStart")["ExecStart"]
     assert_switch_order(started_usec, "0.2.0", "tilecast-edge-update.service", "A")
     assert_migration_untouched("A")
     settle_field_workaround()
@@ -770,6 +807,10 @@ def update_provisional():
     for unit in INTRODUCED_UNITS:
         path = f"/etc/systemd/system/{unit}"
         assert mode_of(path) == (0, 0, "0o644"), path
+    # B is still provisional: the repair must already be installed, before
+    # playback confirmation, and ordered before the direct renderer.
+    assert DISPLAY_OWNERSHIP_UNIT in show("tilecast-renderer.service", "Wants")["Wants"].split()
+    assert DISPLAY_OWNERSHIP_UNIT in show("tilecast-renderer.service", "After")["After"].split()
     assert pwd.getpwnam("tilecast-airplay").pw_shell == "/usr/sbin/nologin"
     assert show("tilecast-airplay.socket", "ActiveState", "SubState") == {"ActiveState": "active", "SubState": "listening"}
     assert os.access(f"{INSTALL}/current/bin/tilecast-airplay", os.X_OK)

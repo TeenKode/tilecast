@@ -82,14 +82,17 @@ type OnMount<T extends string, E = object> = { type: T; mount: number } & E;
 
 /** Events a surface sends about the occurrence it renders. */
 export type SurfaceEvent =
-  | OnMount<"SURFACE_READY", { empty?: boolean; websiteFallback?: boolean }>
+  | OnMount<
+      "SURFACE_READY",
+      { empty?: boolean; websiteFallback?: boolean; unverifiable?: boolean }
+    >
   | OnMount<"WIDGET_EMPTY">
   | OnMount<"SURFACE_ENDED", { source: "ended" | "end-offset" }>
   | OnMount<"SURFACE_FAILED", { message: string }>
   | OnMount<"SURFACE_RESUMED">
   | OnMount<"SURFACE_EVIDENCE", { kind: EvidenceKind; zoneId?: string }>
   | OnMount<"WEBSITE_FAILED", { reason: string; fallback: boolean }>
-  | OnMount<"WEBSITE_RECOVERED">
+  | OnMount<"WEBSITE_RECOVERED", { unverifiable?: boolean }>
   | OnMount<"FALLBACK_SHOWN">
   | OnMount<"ZONE_FAILED", { zoneId: string; message: string }>;
 
@@ -371,7 +374,14 @@ export const presentationMachine = setup({
         case "website":
         case "youtube":
           if (event.type === "SURFACE_READY" && event.websiteFallback) break;
-          report.evidence("website-loaded", item.id);
+          // A frame load alone proves nothing: the host says when it saw
+          // the navigation itself succeed.
+          report.evidence(
+            event.type === "SURFACE_READY" && event.unverifiable === true
+              ? "website-unverifiable"
+              : "website-loaded",
+            item.id,
+          );
           alive("website-alive");
           break;
         case "video":
@@ -502,10 +512,12 @@ export const presentationMachine = setup({
         "website failed: " + event.reason,
       );
     },
-    websiteRecovered: ({ context }) => {
+    websiteRecovered: ({ context, event }) => {
       context.reporter.websiteRecovered();
       context.reporter.evidence(
-        "website-loaded",
+        event.type === "WEBSITE_RECOVERED" && event.unverifiable === true
+          ? "website-unverifiable"
+          : "website-loaded",
         currentItem(context)?.id ?? null,
       );
     },

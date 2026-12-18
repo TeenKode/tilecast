@@ -101,6 +101,11 @@ pub trait OfflineActivationHost: Send + Sync {
     async fn health(&self) -> OfflineRendererHealth;
     async fn set_clock_offset(&self, offset_ms: i64);
     async fn supports(&self, requirements: &[RendererRequirement]) -> bool;
+    /// None means the current connection has not announced a profile. Hosts
+    /// with a synchronous capability decision keep their existing contract.
+    async fn connected_support(&self, requirements: &[RendererRequirement]) -> Option<bool> {
+        Some(self.supports(requirements).await)
+    }
     async fn show_gate(
         &self,
         gate: ActivationGate,
@@ -295,6 +300,7 @@ async fn tick<H: OfflineActivationHost>(
                 match decision {
                     TrialDecision::Failed(failure) => {
                         held_until = state.record_failure(&binding, stored.digest, failure, time.local_ms).await;
+                        held_until = held_until.or(retry_at);
                         break 'pending;
                     }
                     TrialDecision::Promote => {
@@ -302,7 +308,20 @@ async fn tick<H: OfflineActivationHost>(
                             host.promoted();
                             return Some(time.local_ms.saturating_add(50));
                         }
-                        return retry_at;
+                        let deadline = state.trial_deadline_ms(stored.digest, time.local_ms).unwrap_or(time.local_ms);
+                        if time.local_ms >= deadline {
+                            held_until = state
+                                .record_failure(
+                                    &binding,
+                                    stored.digest,
+                                    crate::TrialFailure::PromotionFailed,
+                                    time.local_ms,
+                                )
+                                .await
+                                .or(retry_at);
+                            break 'pending;
+                        }
+                        return earliest(Some(deadline), retry_at);
                     }
                     TrialDecision::AwaitEvidence { deadline_ms } => {
                         let next = show(state, host, &candidate, Some(current), &configuration, time).await;
@@ -333,8 +352,16 @@ async fn tick<H: OfflineActivationHost>(
                     &mut resolved,
                 );
             }
-            if !host.supports(&resolved.requirements).await {
-                return retry_at;
+            match host.connected_support(&resolved.requirements).await {
+                // A last-good activation queued before renderer.ready would
+                // make an interrupted replacement wait another full grace
+                // window. Keep both durable pins; readiness wakes the driver.
+                None => return earliest(hours_wake, retry_at),
+                Some(false) => {
+                    held_until = retry_at;
+                    break 'pending;
+                }
+                Some(true) => {}
             }
             if let Some(active) = active_candidate.as_ref()
                 && let Some(current) = current.as_ref()
@@ -348,7 +375,8 @@ async fn tick<H: OfflineActivationHost>(
                 && plugin_only
             {
                 if state.pin(PinReason::ActivePresentation, &candidate).await.is_err() {
-                    return retry_at;
+                    held_until = retry_at;
+                    break 'pending;
                 }
                 // Recheck the durable target after resource verification.
                 if !state
@@ -379,15 +407,24 @@ async fn tick<H: OfflineActivationHost>(
             let playing = current
                 .as_ref()
                 .is_some_and(|current| current.source == ActivationSource::ServerManifest && current.playing);
-            let grace_at = stored.stored_at.unix_millis().saturating_add(activation_grace_ms(&stored.document));
+            // A durable timestamp in the future indicates a backward clock
+            // correction. Do not keep the old content until that date.
+            let stored_at = stored.stored_at.unix_millis();
+            let grace_at = if stored_at > time.local_ms {
+                time.local_ms
+            } else {
+                stored_at.saturating_add(activation_grace_ms(&stored.document))
+            };
             if should_activate_pending(playing, takeover, item_boundary, time.local_ms, grace_at) {
-                if state.verify_content(&candidate).await.is_err() {
-                    return retry_at;
+                if state.pin(PinReason::PendingPresentation, &candidate).await.is_err() {
+                    held_until = retry_at;
+                    break 'pending;
                 }
                 // Durable before visible: a trial that takes the process down
                 // is known as interrupted after the restart.
                 if !state.start_trial(&binding, stored.digest, time.local_ms).await {
-                    return retry_at;
+                    held_until = retry_at;
+                    break 'pending;
                 }
                 match host.activate(&candidate, resolved.projection, time).await {
                     Ok(reference) => {
@@ -470,35 +507,15 @@ mod tests {
         }
     }
 
-    #[derive(Debug, Default)]
-    struct TestOpener;
-    impl player_cas::SecureOpener for TestOpener {
-        fn open_regular(&self, path: &std::path::Path, max_bytes: u64) -> std::io::Result<player_cas::RegularOpen> {
-            use player_cas::RegularOpen;
-            let metadata = match std::fs::symlink_metadata(path) {
-                Ok(metadata) => metadata,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    return Ok(RegularOpen::Missing);
-                }
-                Err(error) => return Err(error),
-            };
-            if metadata.file_type().is_symlink() {
-                return Ok(RegularOpen::Refused);
-            }
-            let file = std::fs::File::open(path)?;
-            let metadata = file.metadata()?;
-            if !metadata.is_file() || metadata.len() > max_bytes {
-                return Ok(RegularOpen::Refused);
-            }
-            Ok(RegularOpen::Opened(file, metadata.len()))
-        }
-    }
+    use player_cas::open::TestOpener;
 
     struct Host {
         current: Mutex<Option<(Sha256Digest, Value)>>,
         external: AtomicBool,
         external_shown: AtomicUsize,
         yielded: AtomicUsize,
+        profile_ready: AtomicBool,
+        accepted: AtomicBool,
         supported: AtomicBool,
         evidence: AtomicBool,
         activations: AtomicUsize,
@@ -514,6 +531,8 @@ mod tests {
                 external: AtomicBool::new(false),
                 external_shown: AtomicUsize::new(0),
                 yielded: AtomicUsize::new(0),
+                profile_ready: AtomicBool::new(true),
+                accepted: AtomicBool::new(true),
                 supported: AtomicBool::new(false),
                 evidence: AtomicBool::new(false),
                 activations: AtomicUsize::new(0),
@@ -559,7 +578,7 @@ mod tests {
                 source: ActivationSource::ServerManifest,
                 manifest: Some(*digest),
                 key: key.clone(),
-                accepted: true,
+                accepted: self.accepted.load(Ordering::Relaxed),
                 evidence: self.evidence.load(Ordering::Relaxed),
                 playing: true,
             })
@@ -571,6 +590,9 @@ mod tests {
         async fn set_clock_offset(&self, _: i64) {}
         async fn supports(&self, _: &[RendererRequirement]) -> bool {
             self.supported.load(Ordering::Relaxed)
+        }
+        async fn connected_support(&self, requirements: &[RendererRequirement]) -> Option<bool> {
+            if self.profile_ready.load(Ordering::Relaxed) { Some(self.supports(requirements).await) } else { None }
         }
         async fn show_gate(
             &self,
@@ -933,6 +955,163 @@ mod tests {
         }
     }
 
+    async fn stage_media_replacement(rig: &Rig) -> (Sha256Digest, Sha256Digest) {
+        let bytes = b"pending video";
+        let hash = Sha256Digest::of(bytes);
+        let path = rig._dir.path().join("source");
+        std::fs::write(&path, bytes).unwrap();
+        rig.store
+            .import_file(
+                &path,
+                hash,
+                bytes.len() as u64,
+                player_cas::IngestMeta {
+                    domain: player_state::repo::cas::Domain::Media,
+                    content_type: Some("video/mp4".into()),
+                    source: player_state::repo::cas::SourceKind::Local,
+                },
+            )
+            .await
+            .unwrap();
+        let mut next = manifest_document(&rig.binding, 2, "replacement");
+        let asset = uuid::Uuid::from_u128(100);
+        let variant = uuid::Uuid::from_u128(101);
+        next["assets"] = json!([{"assetId":asset,"variantId":variant,"sha256":hash.to_hex(),"fileSize":bytes.len(),"mimeType":"video/mp4","downloadPath":format!("/api/v1/player/assets/{asset}/variants/{variant}")}]);
+        next["playlist"]["items"] = json!([{"id":uuid::Uuid::from_u128(102),"assetId":asset,"variantId":variant,"assetType":"video","deliveryPolicy":"download"}]);
+        let pending = stage_pending(&rig.db, &rig.binding, next, rig.clock.now()).await;
+        (pending, hash)
+    }
+
+    /// The shared driver may run before the new renderer advertises its profile.
+    /// That ordering must not put the interrupted, cleanly suspended trial
+    /// behind a whole playback grace window on the old committed content.
+    #[tokio::test]
+    async fn a_late_renderer_profile_resumes_a_suspended_trial_without_a_new_boundary() {
+        let rig = rig().await;
+        let original = Host::new();
+        original.supported.store(true, Ordering::Relaxed);
+        let mut state = rig.coordinator();
+        let committed = rig.committed(&original, &mut state, 1).await;
+        let (pending, _) = stage_media_replacement(&rig).await;
+        original.evidence.store(false, Ordering::Relaxed);
+        tick(&mut state, &original, true).await;
+        assert_eq!(original.showing(), Some(pending));
+        state.shutdown().await;
+        drop(state);
+
+        let mut restarted = rig.coordinator();
+        let fresh = Host::new();
+        fresh.profile_ready.store(false, Ordering::Relaxed);
+        tick(&mut restarted, &fresh, false).await;
+        assert_eq!(restarted.load().await.unwrap().active.unwrap().digest, committed);
+        assert_eq!(fresh.showing(), None, "an unknown profile does not queue a fallback");
+        fresh.profile_ready.store(true, Ordering::Relaxed);
+        fresh.supported.store(true, Ordering::Relaxed);
+        tick(&mut restarted, &fresh, false).await;
+        assert_eq!(fresh.showing(), Some(pending), "readiness resumes the prepared trial without waiting for grace");
+        tick(&mut restarted, &fresh, false).await;
+        assert_eq!(restarted.load().await.unwrap().active.unwrap().digest, committed, "acceptance is not evidence");
+        fresh.accepted.store(false, Ordering::Relaxed);
+        fresh.evidence.store(true, Ordering::Relaxed);
+        tick(&mut restarted, &fresh, false).await;
+        assert_eq!(restarted.load().await.unwrap().active.unwrap().digest, committed, "evidence is not acceptance");
+        fresh.accepted.store(true, Ordering::Relaxed);
+        tick(&mut restarted, &fresh, false).await;
+        assert_eq!(restarted.load().await.unwrap().active.unwrap().digest, pending);
+        assert_eq!(fresh.activations.load(Ordering::Relaxed), 1);
+        assert_eq!(fresh.promotions.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn already_ready_at_restart_selects_only_a_compatible_replacement() {
+        for supported in [false, true] {
+            let rig = rig().await;
+            let original = Host::new();
+            original.supported.store(true, Ordering::Relaxed);
+            let mut state = rig.coordinator();
+            let committed = rig.committed(&original, &mut state, 1).await;
+            let (pending, _) = stage_media_replacement(&rig).await;
+            original.evidence.store(false, Ordering::Relaxed);
+            tick(&mut state, &original, true).await;
+            assert_eq!(original.showing(), Some(pending));
+            state.shutdown().await;
+            drop(state);
+
+            let fresh = Host::new();
+            fresh.supported.store(supported, Ordering::Relaxed);
+            let mut restarted = rig.coordinator();
+            tick(&mut restarted, &fresh, false).await;
+            tick(&mut restarted, &fresh, false).await;
+            assert_eq!(fresh.showing(), Some(if supported { pending } else { committed }));
+            assert_eq!(restarted.load().await.unwrap().active.unwrap().digest, committed);
+            fresh.evidence.store(true, Ordering::Relaxed);
+            tick(&mut restarted, &fresh, false).await;
+            assert_eq!(
+                restarted.load().await.unwrap().active.unwrap().digest,
+                if supported { pending } else { committed }
+            );
+            assert_eq!(fresh.promotions.load(Ordering::Relaxed), usize::from(supported));
+        }
+    }
+
+    #[tokio::test]
+    async fn broken_pending_media_does_not_block_committed_playlist_on_restart() {
+        let rig = rig().await;
+        let host = Host::new();
+        host.supported.store(true, Ordering::Relaxed);
+        let mut state = rig.coordinator();
+        let committed = rig.committed(&host, &mut state, 1).await;
+        let (pending, hash) = stage_media_replacement(&rig).await;
+        std::fs::remove_file(rig.store.verified_path(&hash).await.unwrap().unwrap()).unwrap();
+        drop(state);
+        let mut restarted = rig.coordinator();
+        let fresh = Host::new();
+        fresh.supported.store(true, Ordering::Relaxed);
+        assert!(tick(&mut restarted, &fresh, false).await.is_some());
+        assert_eq!(fresh.showing(), Some(committed));
+        assert_eq!(restarted.load().await.unwrap().pending.unwrap().digest, pending);
+        // The same target can activate once repaired, without a new publish.
+        let bytes = b"pending video";
+        rig.store
+            .import_file(
+                &rig._dir.path().join("source"),
+                hash,
+                bytes.len() as u64,
+                player_cas::IngestMeta {
+                    domain: player_state::repo::cas::Domain::Media,
+                    content_type: None,
+                    source: player_state::repo::cas::SourceKind::Local,
+                },
+            )
+            .await
+            .unwrap();
+        tick(&mut restarted, &fresh, true).await;
+        assert_eq!(fresh.showing(), Some(pending));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_promotion_rolls_back_at_trial_deadline() {
+        let rig = rig().await;
+        let host = Host::new();
+        host.supported.store(true, Ordering::Relaxed);
+        let mut state = rig.coordinator();
+        let committed = rig.committed(&host, &mut state, 1).await;
+        let (pending, hash) = stage_media_replacement(&rig).await;
+        host.evidence.store(false, Ordering::Relaxed);
+        tick(&mut state, &host, true).await;
+        assert_eq!(host.showing(), Some(pending));
+        host.evidence.store(true, Ordering::Relaxed);
+        std::fs::remove_file(rig.store.verified_path(&hash).await.unwrap().unwrap()).unwrap();
+        tick(&mut state, &host, false).await;
+        assert_eq!(host.showing(), Some(pending), "retry before deadline");
+        rig.clock.set(Timestamp::from_unix_millis(rig.clock.now().unix_millis() - 86_400_000).unwrap());
+        tokio::time::advance(Duration::from_millis(ACTIVATION_TRIAL_TIMEOUT_MS as u64)).await;
+        tick(&mut state, &host, false).await;
+        assert_eq!(host.showing(), Some(committed));
+        let trial = state.load().await.unwrap().trial.unwrap();
+        assert_eq!(trial.reason.as_deref(), Some("promotion_failed"));
+    }
+
     /// AirPlay Present outranks the committed selection and holds a pending
     /// manifest's trial; only a takeover target outranks it, and the host is
     /// then asked to end it before the takeover shows.
@@ -1011,7 +1190,7 @@ mod tests {
         assert!(local.pending.is_none() && local.trial.is_none());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_trial_that_never_proves_itself_fails_at_its_deadline_and_a_restart_does_not_retry_it_at_once() {
         let rig = rig().await;
         let host = Host::new();
@@ -1023,8 +1202,8 @@ mod tests {
         host.evidence.store(false, Ordering::Relaxed);
         tick(&mut state, &host, true).await;
         assert_eq!(host.showing(), Some(replacement));
-        rig.clock
-            .set(Timestamp::from_unix_millis(rig.clock.now().unix_millis() + ACTIVATION_TRIAL_TIMEOUT_MS).unwrap());
+        rig.clock.set(Timestamp::from_unix_millis(rig.clock.now().unix_millis() - 86_400_000).unwrap());
+        tokio::time::advance(Duration::from_millis(ACTIVATION_TRIAL_TIMEOUT_MS as u64)).await;
         tick(&mut state, &host, false).await;
         assert_eq!(host.showing(), Some(committed));
         // A process restart keeps the hold: it neither forgets the failure

@@ -52,17 +52,6 @@ if (
   ]);
 }
 
-if (paths.some((file) => file.startsWith("apps/player-linux/"))) {
-  addTask("Linux Player tests affected by changes", "npm", [
-    "run",
-    "test",
-    "--workspace",
-    "@gibsonmb71/tilecast-player-linux",
-    "--",
-    `--changed=${base}`,
-  ]);
-}
-
 if (paths.some((file) => file.startsWith("packages/player-runtime/"))) {
   addTask("Player Runtime tests affected by changes", "npm", [
     "run",
@@ -74,11 +63,28 @@ if (paths.some((file) => file.startsWith("packages/player-runtime/"))) {
   ]);
 }
 
+if (
+  paths.some(
+    (file) =>
+      file === "apps/server/internal/httpapi/install/tilecast-networkd" ||
+      file.startsWith("apps/server/tests/"),
+  )
+) {
+  addTask("Presentation Network helper tests", "python3", [
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "apps/server/tests",
+  ]);
+}
+
 const goModules = [
   "apps/server",
   "apps/cli",
   "plugins",
   "packages/plugin-sdk/go",
+  "packages/config-schema/go",
   "packages/api-client",
   "widgets",
   "data-sources",
@@ -164,7 +170,6 @@ if (paths.includes("Makefile")) {
     "dev-server-watch",
     "quick",
     "watch-dashboard",
-    "watch-linux",
   ]);
 }
 for (const file of ["scripts/dev.mjs", "scripts/quick-tests.mjs"]) {
@@ -188,12 +193,12 @@ if (documentationChanged) {
 
 const handledPrefixes = [
   "apps/dashboard/",
-  "apps/player-linux/",
   "packages/player-runtime/",
   "apps/server/",
   "apps/cli/",
   "plugins/",
   "packages/plugin-sdk/go/",
+  "packages/config-schema/",
   "packages/api-client/",
   "widgets/",
   "data-sources/",

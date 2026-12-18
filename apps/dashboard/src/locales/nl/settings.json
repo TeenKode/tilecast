@@ -661,7 +661,8 @@
       "content": "Inhoud en afspelen",
       "players": "Player-beheer",
       "operations": "Operaties",
-      "tools": "Systeemhulpmiddelen"
+      "tools": "Systeemhulpmiddelen",
+      "system": "Systeem"
     },
     "items": {
       "general": "Algemeen",
@@ -683,14 +684,20 @@
       "retention": "Gegevensretentie",
       "backups": "Back-up en herstel",
       "notifications": "Meldingen",
-      "system": "Systeem",
+      "system": "Overzicht",
       "content-review": "Inhoud beoordeling",
       "snapshots": "Geschiedenis van momentopnamen",
       "integrations": "Integratietokens",
       "import-export": "Importeren en exporteren",
       "dependency-graph": "Afhankelijkheidsverkenner",
       "preferences": "Voorkeuren",
-      "roles": "Rollen"
+      "roles": "Rollen",
+      "system-network": "Netwerk",
+      "system-updates": "Updates",
+      "system-storage": "Opslag",
+      "system-performance": "Prestaties",
+      "system-email": "E-mail",
+      "system-diagnostics": "Diagnose en reparatie"
     },
     "sections": {
       "general": {
@@ -771,7 +778,7 @@
       },
       "system": {
         "title": "Systeem",
-        "description": "Veilige diagnose en doordachte onderhoudsacties."
+        "description": "Status, versies en onderhoud van deze installatie."
       },
       "content-review": {
         "title": "Inhoud beoordeling",
@@ -800,6 +807,30 @@
       "roles": {
         "title": "Rollen",
         "description": "Bepaal wat mensen kunnen doen. Gebruik de ingebouwde rollen of maak uw eigen rollen en wijs ze vervolgens toe op de pagina Gebruikers."
+      },
+      "system-network": {
+        "title": "Netwerk",
+        "description": "Hoe browsers en schermen deze installatie bereiken."
+      },
+      "system-updates": {
+        "title": "Updates",
+        "description": "De geïnstalleerde Tilecast-release en hoe deze wordt geverifieerd."
+      },
+      "system-storage": {
+        "title": "Opslag",
+        "description": "Vrije ruimte en opslaggebruik."
+      },
+      "system-performance": {
+        "title": "Prestaties",
+        "description": "Resourcegebruik van Tilecast en de host."
+      },
+      "system-email": {
+        "title": "E-mail",
+        "description": "De mailserver die meldingen verstuurt."
+      },
+      "system-diagnostics": {
+        "title": "Diagnose en reparatie",
+        "description": "Problemen, reparaties, logboeken en onderhoudsgeschiedenis."
       }
     }
   },
@@ -1145,7 +1176,8 @@
       "manual": "Handmatig",
       "scheduled": "Gepland",
       "preRestore": "Vóór herstel",
-      "imported": "Geïmporteerd"
+      "imported": "Geïmporteerd",
+      "preUpdate": "Vóór update"
     },
     "verification": {
       "unverified": "Niet geverifieerd",
@@ -1186,7 +1218,7 @@
     "loading": "Back-ups laden…",
     "loadError": "Back-ups konden niet worden geladen.",
     "title": "Installatieback-ups",
-    "description": "Volledige back-ups omvatten de database, mediabestanden, miniaturen, varianten en in de cache opgeslagen spelerupdates.",
+    "description": "Reguliere back-ups bevatten de database, mediabestanden, miniaturen en varianten, maar geen Player-updatebestanden. Releases van de provider kunnen opnieuw worden gedownload. Bewaar vóór herstel het originele Player-bestand, manifest en de handtekening van direct geüploade releases; upload ze opnieuw als ze ontbreken. Back-ups vóór herstel bewaren ook geverifieerde directe uploads.",
     "queuing": "In de rij staan…",
     "create": "Maak een back-up",
     "lastSuccessful": "Laatste succesvolle back-up:",
@@ -1200,12 +1232,13 @@
     "verify": "Verifieer",
     "download": "Downloaden",
     "restore": "Herstellen",
-    "deleteArchive": "{{fileName}} verwijderen",
+    "actionsFor": "Acties voor {{fileName}}",
     "recent": "Recente back-upactiviteit",
     "jobInProgress": "{{kind}} wordt uitgevoerd",
     "restoreTitle": "{{fileName}} herstellen?",
     "restoreBody": "Tilecast wordt tijdelijk niet beschikbaar en de huidige database- en mediastatus wordt vervangen. Er wordt eerst een back-up vóór herstel gemaakt.",
     "restoreBodyMismatch": "Tilecast zal tijdelijk niet beschikbaar zijn en de huidige database- en mediastatus zal worden vervangen. Er wordt eerst een back-up vóór herstel gemaakt. WAARSCHUWING: Deze back-up behoort tot een andere installatie. Ingeschreven spelers moeten worden gereset en opnieuw worden gekoppeld.",
+    "restoreBodySecrets": "WARNING: {{count}} plugin secret(s) in this backup need keys this server does not have. After the restore they show “needs a new value” until someone enters them again:\n{{list}}\n(and {{more}} more)",
     "restoreAction": "Herstellen",
     "deleteTitle": "{{fileName}} verwijderen? Dit kan niet ongedaan worden gemaakt.",
     "deleteLastTitle": "Dit is de laatste volledige back-up. Toch verwijderen?",
@@ -1305,12 +1338,58 @@
     }
   },
   "updates": {
+    "sourceMode": {
+      "default": "Standaard (aanbevolen)",
+      "defaultDescription": "Haal openbare releases op zonder GitHub-account.",
+      "authenticated": "Geverifieerd",
+      "authenticatedDescription": "Verbind via Tilecast Updates voor hogere API-limieten.",
+      "advanced": "Geavanceerd",
+      "advancedDescription": "Gebruik een eigen OAuth-app of een door de server beheerd token.",
+      "existingClient": "Laat dit leeg om de eerder geconfigureerde client te gebruiken."
+    },
+    "overview": {
+      "selectedTitle": "Geselecteerde updates controleren",
+      "reviewScreen": "Schermupdate controleren",
+      "selectionChanged": "Sommige geselecteerde updates zijn niet meer beschikbaar. Controleer de resterende selectie of wis deze.",
+      "statusFilter": "Filter op updatestatus",
+      "other": "Niet beschikbaar of onbekend",
+      "selectVisible": "Zichtbare updates selecteren",
+      "buildHint": "Controleer elke build afzonderlijk. Bij wijziging van filters of zoekopdracht wordt de selectie gewist.",
+      "selectScreen": "{{name}} selecteren",
+      "installedVersion": "Geïnstalleerd: {{version}}",
+      "recommendedVersion": "Aanbevolen: {{version}}",
+      "targetVersion": "Doel: {{version}}",
+      "reviewTitle": "Player-update controleren",
+      "title": "Overzicht",
+      "allPlayers": "Alle spelers",
+      "availableBuilds": "Meerdere schermen bijwerken",
+      "reviewScreens": "Updates voor {{count}} schermen controleren",
+      "search": "Schermen zoeken",
+      "noScreens": "Geen passende schermen",
+      "noScreensHint": "Probeer een andere zoekopdracht of spelerfamilie.",
+      "updateScreen": "{{name}} bijwerken",
+      "update": "Bijwerken",
+      "ownerPrepare": "Een eigenaar moet deze release eerst voorbereiden.",
+      "reviewHint": "Controleer de geselecteerde schermen en kies wanneer je wilt installeren.",
+      "changeVersion": "Andere versie kiezen",
+      "prepareHint": "Tilecast downloadt en verifieert de ondertekende release vóór de uitrol. Houd dit venster open totdat de voorbereiding klaar is.",
+      "preparing": "Release voorbereiden…",
+      "prepareFailed": "De release kon niet worden voorbereid. Controleer de status bij Releases en probeer het opnieuw.",
+      "planChanged": "Het updateplan is gewijzigd. Controleer de schermen, versie en timing opnieuw.",
+      "status": {
+        "available": "Updates beschikbaar",
+        "current": "Geen nieuwere stabiele release",
+        "updating": "Wordt bijgewerkt / aandacht nodig",
+        "unavailable": "Geen compatibele release",
+        "unknown": "Versie onbekend"
+      }
+    },
     "console": {
       "incompatibleTargets": "Incompatibele schermen: {{count}}.",
       "playerFamily": "Player-familie",
       "families": {
         "android": "Android",
-        "linux": "Linux-erfenis",
+        "linux": "Linux Legacy (beëindigd)",
         "edge": "Tilecast Rand",
         "windows": "Ramen"
       },
@@ -1756,6 +1835,7 @@
     "overrides_other": "{{count}} overschrijft",
     "resetAll": "Reset alle overschrijvingen",
     "resetTitle": "Elke overschrijving van de spelerinstellingen resetten?",
+    "resetErrorTitle": "De overschrijvingen zijn niet opnieuw ingesteld.",
     "resetDescription": "Hiermee wordt elke overschrijving van de spelersinstelling voor dit doel gewist. Dit kan niet ongedaan worden gemaakt.",
     "keepOverrides": "Overschrijvingen behouden",
     "resetting": "Resetten…",
@@ -1952,7 +2032,8 @@
       "categoriesHint": "Selecteer geen om elke categorie te ontvangen.",
       "adding": "Toevoegen…",
       "add": "Webhook toevoegen"
-    }
+    },
+    "smtpSetupManaged": "Stel de mailserver in via <link>Systeem → E-mail</link>."
   },
   "operations": {
     "system": {
@@ -2010,6 +2091,8 @@
       "importHint": "Tilecast valideert het document en toont een voorbeeld voordat er iets verandert.",
       "fileLabel": "Instellingenbestand",
       "validating": "Valideren…",
+      "resetTitle": "Instellingen die worden teruggezet",
+      "resetHint": "Deze bestaande overschrijvingen staan niet in het bestand en krijgen weer hun overgenomen waarden.",
       "validatePreview": "Valideer en bekijk een voorbeeld",
       "validKeys": "{{count}}-insteltoetsen zijn geldig.",
       "policiesPresent": "{{group}}-groepsbeleid en {{screen}}-schermbeleid zijn aanwezig.",
@@ -2094,6 +2177,124 @@
       "manage": "Organisatielettertypen toevoegen of verwijderen",
       "missing": "Lettertype verwijderd (gebruikt de fallback)",
       "loadingFont": "Lettertype laden…"
+    }
+  },
+  "mosaic": {
+    "title": "Mosaic",
+    "summary": "Mosaic is het gebruiks- en betrouwbaarheidsrapportagesysteem van Tilecast. Als het aan staat, stuurt deze server één keer per dag een rapport met beperkte statistieken naar het Tilecast-project.",
+    "loading": "Mosaic-status laden…",
+    "loadError": "De Mosaic-status kon niet worden geladen. {{error}}",
+    "privacyLink": "Hoe Mosaic met gegevens omgaat",
+    "categories": {
+      "legend": "Te delen informatie",
+      "requiresInstallation": "Vereist installatiestatistieken.",
+      "reliabilityDisabledTitle": "Crashrapportage is uitgeschakeld",
+      "reliabilityDisabledBody": "Zonder crashrapporten kunnen problemen in Tilecast moeilijker op te lossen zijn. Lokale diagnose blijft werken.",
+      "installation": {
+        "title": "Installatiestatistieken",
+        "description": "Softwareversies, aantallen schermen en platforms."
+      },
+      "reliability": {
+        "title": "Betrouwbaarheid en prestaties",
+        "description": "Afspeelstabiliteit, hardwarecompatibiliteit, resultaten van updates en gecategoriseerde crash- en foutstatistieken."
+      },
+      "features": {
+        "title": "Gebruik van functies",
+        "description": "Totale aantallen widgets, plug-ins en andere functies."
+      }
+    },
+    "preview": {
+      "toggle": "Het rapport tonen dat zou worden verstuurd",
+      "nothing": "Er zijn geen categorieën geselecteerd, dus er wordt niets verstuurd.",
+      "error": "Het voorbeeld kon niet worden gemaakt. {{error}}",
+      "loading": "Voorbeeld maken…",
+      "summary": "{{size}}, verzonden naar {{destination}}.",
+      "label": "Voorbeeld van het Mosaic-rapport"
+    },
+    "dialog": {
+      "title": "Help Tilecast te verbeteren",
+      "description": "Mosaic deelt beperkte installatiestatistieken met het Tilecast-project, zodat wij de betrouwbaarheid, hardwareondersteuning en toekomstige releases kunnen verbeteren.",
+      "privacy": "Uw content, inloggegevens, schermnamen en persoonlijke gegevens worden nooit meegestuurd.",
+      "decline": "Niet delen",
+      "continue": "Geselecteerde gegevens delen",
+      "savedSharing": "Mosaic-voorkeuren opgeslagen.",
+      "savedDeclined": "Mosaic staat uit. Er wordt niets gedeeld.",
+      "conflict": "Een andere beheerder heeft de Mosaic-voorkeuren al opgeslagen. Hun keuze wordt getoond.",
+      "saveFailed": "De voorkeuren zijn niet opgeslagen. {{error}}"
+    },
+    "state": {
+      "enabled": "Delen",
+      "declined": "Niet delen",
+      "pending": "Nog geen keuze",
+      "disabled": "Uitgeschakeld door implementatie"
+    },
+    "availability": {
+      "disabledTitle": "Uitgeschakeld door implementatiebeleid",
+      "disabledBody": "TILECAST_MOSAIC_DISABLED is ingesteld op deze server. Mosaic verstuurt niets en deze instellingen kunnen dat niet wijzigen.",
+      "developmentTitle": "Deze build verstuurt geen rapporten",
+      "developmentBody": "Ontwikkelbuilds nemen nooit contact op met de Mosaic-collector. Uw keuze wordt opgeslagen en geldt voor releasebuilds.",
+      "demoTitle": "De demomodus verstuurt geen rapporten",
+      "demoBody": "Demo-installaties nemen nooit contact op met de Mosaic-collector."
+    },
+    "pending": {
+      "title": "Mosaic wacht op een keuze",
+      "body": "Er wordt niets gedeeld totdat een beheerder kiest. U kunt nu of later beslissen.",
+      "action": "Bekijken en kiezen"
+    },
+    "review": {
+      "title": "Mosaic is gewijzigd",
+      "releaseAttribution": "Betrouwbaarheidsrapporten kunnen aantallen afspeelfouten en herstelacties per Player-versie bevatten. Ruwe fouten en afzonderlijke gebeurtenissen worden niet gedeeld.",
+      "body": "Nieuwere rapporten kunnen informatie bevatten die u nog niet hebt bekeken. Die wordt pas verstuurd nadat u ze hebt bekeken.",
+      "action": "Wijzigingen bekijken"
+    },
+    "actions": {
+      "save": "Mosaic-voorkeuren opslaan",
+      "discard": "Wijzigingen verwerpen",
+      "saved": "Mosaic-voorkeuren opgeslagen.",
+      "failed": "Het verzoek is niet voltooid. {{error}}",
+      "reportSent": "Rapport verstuurd.",
+      "sendNow": "Nu een rapport versturen",
+      "sendLater": "U kunt na {{time}} een volgend rapport versturen.",
+      "disable": "Rapportage uitschakelen",
+      "disableConfirmTitle": "Mosaic uitschakelen?",
+      "disableConfirmBody": "Deze server stopt met het versturen van rapporten. Al verstuurde rapporten worden na 30 dagen uit de collector verwijderd, of nu als u ook de verstuurde gegevens verwijdert."
+    },
+    "details": {
+      "frequency": "Frequentie",
+      "daily": "Ongeveer eens per dag",
+      "everyHours": "Ongeveer elke {{hours}} uur",
+      "status": "Laatste resultaat",
+      "lastSuccess": "Laatste geslaagde rapport",
+      "never": "Nooit",
+      "next": "Volgende rapport",
+      "notScheduled": "Niet gepland",
+      "destination": "Bestemming",
+      "deletion": "Verwijderen van gegevens"
+    },
+    "status": {
+      "idle": "Geen rapportage",
+      "scheduled": "Gepland",
+      "sent": "Verstuurd",
+      "collector_unavailable": "Collector onbereikbaar, wordt opnieuw geprobeerd",
+      "rate_limited": "Collector bezet, wordt opnieuw geprobeerd",
+      "paused_by_collector": "Collector gepauzeerd, wordt opnieuw geprobeerd",
+      "rejected": "Rapport geweigerd door de collector",
+      "clock_skew": "Serverklok klopt niet, wordt opnieuw geprobeerd",
+      "identity_reset": "Identiteit vervangen, wordt opnieuw geprobeerd",
+      "report_invalid": "Rapport is niet door de validatie gekomen en niet verstuurd",
+      "cancelled": "Geannuleerd na een wijziging van voorkeuren"
+    },
+    "deletion": {
+      "action": "Verstuurde gegevens verwijderen",
+      "completed": "Verstuurde gegevens verwijderd.",
+      "pending": "Verwijdering aangevraagd. Dit wordt herhaald totdat de collector het bevestigt.",
+      "confirmTitle": "Verstuurde gegevens verwijderen?",
+      "confirmBody": "De collector verwijdert de rapporten die hij voor deze installatie bewaart en deze server krijgt een nieuwe Mosaic-identiteit. Al gepubliceerde projecttotalen waarin deze installatie meetelt, kunnen niet worden aangepast.",
+      "state": {
+        "none": "Niet aangevraagd",
+        "pending": "In behandeling",
+        "completed": "Voltooid"
+      }
     }
   }
 }

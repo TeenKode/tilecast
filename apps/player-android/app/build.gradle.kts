@@ -33,8 +33,8 @@ android {
         buildConfigField("long", "MEDIA_CACHE_BYTES", "${providers.gradleProperty("TILECAST_PLAYER_CACHE_BYTES").orElse("8589934592").get()}L")
         buildConfigField("long", "MINIMUM_FREE_BYTES", "${providers.gradleProperty("TILECAST_PLAYER_MINIMUM_FREE_BYTES").orElse("1073741824").get()}L")
         buildConfigField("long", "AUTOMATIC_VIDEO_THRESHOLD_BYTES", "${providers.gradleProperty("TILECAST_PLAYER_AUTOMATIC_VIDEO_THRESHOLD_BYTES").orElse("268435456").get()}L")
-        // Phone setup (docs/phone-setup.md). Empty turns it off; a debug
-        // build can point at a local relay with -PTILECAST_PLAYER_SETUP_RELAY_URL.
+        // Phone setup (docs/phone-setup.md) uses the public relay by default.
+        // Set an alternate relay origin or an empty value to disable it.
         buildConfigField("String", "SETUP_RELAY_URL", "\"${providers.gradleProperty("TILECAST_PLAYER_SETUP_RELAY_URL").orElse("https://setup.tilecast.org").get()}\"")
         buildConfigField("int", "CONCURRENT_DOWNLOADS", providers.gradleProperty("TILECAST_PLAYER_CONCURRENT_DOWNLOADS").orElse("2").get())
     }
@@ -78,6 +78,7 @@ ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
+    val coroutinesVersion = "1.11.0"
     implementation(composeBom)
     androidTestImplementation(composeBom)
     implementation("androidx.core:core-ktx:1.19.1")
@@ -112,10 +113,14 @@ dependencies {
     implementation(project(":rtmp-client"))
     implementation("androidx.media3:media3-ui:$media3Version")
 
-    implementation("com.squareup.okhttp3:okhttp:5.5.0")
-    // JNI-compatible Kotlin verifier; its module checks the Cargo.lock version.
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    // Fork JNI compatibility and optional pinned private CA; this project
+    // asserts the exact rustls-platform-verifier-android version in Cargo.lock.
     implementation(project(":platform-verifier"))
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    // The test APK runs against the app's coroutine classes on device. Match
+    // the runtime and test libraries to avoid a runBlocking ABI mismatch.
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutinesVersion")
     implementation("com.google.zxing:core:3.5.4")
     // Lucide, the icon set Studio uses, as Android vector drawables
     // (lucide_ic_*). Release resource shrinking keeps only the icons in use.
@@ -124,9 +129,9 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
-    androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
-    testImplementation("com.squareup.okhttp3:mockwebserver:5.5.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:$coroutinesVersion")
+    androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:$coroutinesVersion")
+    testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
     testImplementation("androidx.room:room-testing:2.8.5")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
@@ -254,14 +259,23 @@ android {
     }
 }
 
+// Emulator-only extra ABIs. The hosted Android TV system images are 32-bit
+// x86, while every shipped TV device is ARM. A test run may add x86 with
+// -PtilecastEmulatorAbis=x86; release builds never set it.
+val emulatorAbis: List<String> = providers.gradleProperty("tilecastEmulatorAbis").orNull
+    ?.split(",")?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
+    .onEach { abi -> require(abi == "x86") { "tilecastEmulatorAbis accepts only x86, got $abi" } }
+
 tasks.register<Exec>("buildNativeCore") {
     group = "tilecast"
     description = "Builds the Player Core native library for all Android ABIs."
     workingDir = repoRoot.asFile
     val outputDir = nativeJniLibs.get().asFile
+    inputs.property("emulatorAbis", emulatorAbis.joinToString(","))
     commandLine(
         "cargo", "ndk",
         "-t", "arm64-v8a", "-t", "armeabi-v7a", "-t", "x86_64",
+        *emulatorAbis.flatMap { listOf("-t", it) }.toTypedArray(),
         "-P", "23",
         "-o", outputDir.absolutePath,
         "build", "--release",

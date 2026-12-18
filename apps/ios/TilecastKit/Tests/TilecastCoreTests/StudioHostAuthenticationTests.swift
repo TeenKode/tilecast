@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import WebKit
+@testable import TilecastClient
 @testable import TilecastCore
 
 /// The native credential's lifecycle across server profiles, installation
@@ -32,7 +33,7 @@ import WebKit
         let servers = servers
         return StudioHost(
             directory: directory, dataStores: stores, identityClient: client, credentials: credentials,
-            sessionService: { servers[$0.host] }, applicationName: "TilecastTests"
+            sessionService: { servers[$0.host] }, serverNavigation: { _ in .unsupported }, applicationName: "TilecastTests"
         )
     }
 
@@ -148,14 +149,24 @@ import WebKit
         let host = makeHost()
         await host.activate(a.id)
         _ = try await signIn(host)
+        let firstAuth = try #require(host.nativeAuth)
         await host.activate(b.id)
         #expect(host.nativeAuth?.key == NativeCredentialKey(profile: b))
         await #expect(throws: NativeAuthError.unauthenticated) { try await host.nativeAuth?.accessToken() }
         #expect(servers["b.example.org"].refreshCalls.isEmpty, "A's refresh token never reaches B")
 
         await host.activate(a.id)
-        #expect(try await host.nativeAuth?.accessToken() == "tca_access2")
+        let restored = try #require(host.nativeAuth)
+        #expect(restored === firstAuth)
+        #expect(try await restored.accessToken() == "tca_access1")
+        #expect(servers["a.example.org"].refreshCalls.isEmpty)
+
+        // When A's cached access token is rejected, only A's refresh token
+        // may be presented, even after switching through B.
+        await restored.accessTokenRejected("tca_access1")
+        #expect(try await restored.accessToken() == "tca_access2")
         #expect(servers["a.example.org"].refreshCalls.map(\.token) == ["tcr_refresh1"])
+        #expect(servers["b.example.org"].refreshCalls.isEmpty)
         host.page?.close()
     }
 
@@ -213,6 +224,90 @@ import WebKit
         try await host.completeSignIn(code: "code", verifier: "verifier", for: page)
         #expect(directory.server(withID: profile.id)?.signedOutAt == nil)
         page.close()
+    }
+
+    /// The first request starts native navigation without WebKit. The
+    /// foreground read then waits until the test ends the sign-in.
+    actor NavigationReadFixture {
+        private var reads = 0
+        private let gate = Gate()
+        private let navigation: ServerNavigation
+        private let refreshed: ServerNavigation
+        let started: AsyncStream<Void>
+        private let continuation: AsyncStream<Void>.Continuation
+
+        init(refreshed: ServerNavigation? = nil) {
+            let navigation = ServerNavigation(catalog: catalog(primary: ["alpha"], more: []),
+                                              paths: ["alpha": "/alpha"], features: ["operations"])
+            self.navigation = navigation
+            self.refreshed = refreshed ?? navigation
+            (started, continuation) = AsyncStream.makeStream()
+        }
+
+        func read() async -> ServerNavigationResult {
+            reads += 1
+            if reads == 1 { return .available(navigation) }
+            continuation.yield(())
+            await gate.wait()
+            return .available(refreshed)
+        }
+
+        func release() { gate.open() }
+    }
+
+    @Test func foregroundNavigationReadCannotRestoreSignedOutCatalog() async throws {
+        let profile = try addServer("a.example.org")
+        let responses = NavigationReadFixture()
+        try credentials.setRefreshToken("tcr_refresh1", for: NativeCredentialKey(profile: profile))
+        let servers = servers
+        let host = StudioHost(
+            directory: directory, dataStores: stores, identityClient: client, credentials: credentials,
+            sessionService: { servers[$0.host] }, serverNavigation: { _ in await responses.read() },
+            applicationName: "TilecastTests"
+        )
+        host.nativeDestinations = { _ in ["alpha"] }
+        await host.activate(profile.id)
+        let page = try #require(host.page)
+        defer { page.close() }
+        try #require(page.bridge.navigation.isNative("alpha"))
+        var started = await responses.started.makeAsyncIterator()
+        let refresh = Task { await host.refreshServerNavigation() }
+        _ = await started.next()
+
+        await host.signOut()
+        await responses.release()
+        await refresh.value
+
+        #expect(directory.server(withID: profile.id)?.signedOutAt != nil)
+        #expect(page.bridge.navigation.serverNavigation == nil)
+        #expect(page.bridge.navigation.nativeDestinationIDs.isEmpty)
+    }
+
+    @Test func successfulEmptyForegroundCatalogWithdrawsNativeNavigation() async throws {
+        let profile = try addServer("a.example.org")
+        let responses = NavigationReadFixture(refreshed: ServerNavigation(
+            catalog: NavigationCatalog(groups: []), paths: [:], features: []))
+        try credentials.setRefreshToken("tcr_refresh1", for: NativeCredentialKey(profile: profile))
+        let servers = servers
+        let host = StudioHost(
+            directory: directory, dataStores: stores, identityClient: client, credentials: credentials,
+            sessionService: { servers[$0.host] }, serverNavigation: { _ in await responses.read() },
+            applicationName: "TilecastTests"
+        )
+        host.nativeDestinations = { _ in ["alpha"] }
+        await host.activate(profile.id)
+        let page = try #require(host.page)
+        defer { page.close() }
+        try #require(page.bridge.navigation.isNative("alpha"))
+        var started = await responses.started.makeAsyncIterator()
+        let refresh = Task { await host.refreshServerNavigation() }
+        _ = await started.next()
+        await responses.release()
+        await refresh.value
+
+        #expect(page.bridge.navigation.serverNavigation == nil)
+        #expect(page.bridge.navigation.nativeDestinationIDs.isEmpty)
+        #expect(page.hasStarted, "Studio fallback loads even if it was not running")
     }
 
     @Test func nativeSignOutWorksOffline() async throws {
@@ -370,5 +465,49 @@ import WebKit
         #expect(StudioHost.cookie(studioCookie(host: "a.example.org"), belongsTo: server))
         #expect(StudioHost.cookie(studioCookie(host: ".a.example.org"), belongsTo: server))
         #expect(!StudioHost.cookie(studioCookie(host: "video.example.com"), belongsTo: server))
+    }
+}
+
+/// The native session that answers Apple Watch for a server Studio may not
+/// have open.
+@MainActor
+@Suite struct StudioHostNativeSessionTests {
+    let base = StudioHostAuthenticationTests()
+
+    @Test func reusesTheSessionThatStudioUses() async throws {
+        let profile = try base.addServer("a.example.org")
+        let host = base.makeHost()
+        await host.activate(profile.id)
+        let page = try await base.signIn(host)
+        let session = await host.nativeSession(forServer: profile.id, installationID: profile.installationID)
+        #expect(session != nil)
+        #expect(session === host.nativeAuth, "one session per credential keeps one rotation")
+        #expect(host.hasNativeCredential(forServer: profile.id))
+        page.close()
+    }
+
+    @Test func verifiesTheInstallationBeforeUsingAStoredCredential() async throws {
+        let profile = try base.addServer("b.example.org")
+        let key = NativeCredentialKey(profile: profile)
+        try base.credentials.setRefreshToken("tcr_stored", for: key)
+        let host = base.makeHost()
+
+        base.client.answers[profile.address.description] = .success(identity("someone else"))
+        #expect(await host.nativeSession(forServer: profile.id, installationID: profile.installationID) == nil)
+        #expect(base.servers["b.example.org"].refreshCalls.isEmpty, "the credential went nowhere")
+
+        base.client.answers[profile.address.description] = .success(InstallationIdentity(installationID: profile.installationID, organizationName: "B"))
+        #expect(await host.nativeSession(forServer: profile.id, installationID: profile.installationID) != nil)
+        #expect(await host.nativeSession(forServer: profile.id, installationID: UUID()) == nil, "another installation gets nothing")
+    }
+
+    @Test func aSignedOutOrUnknownServerHasNoSession() async throws {
+        let profile = try base.addServer("c.example.org")
+        try base.credentials.setRefreshToken("tcr_stored", for: NativeCredentialKey(profile: profile))
+        base.directory.recordSignOut(profile.id)
+        let host = base.makeHost()
+        #expect(await host.nativeSession(forServer: profile.id, installationID: profile.installationID) == nil)
+        #expect(!host.hasNativeCredential(forServer: profile.id))
+        #expect(await host.nativeSession(forServer: UUID(), installationID: profile.installationID) == nil)
     }
 }
