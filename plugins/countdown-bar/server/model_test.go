@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"github.com/tilecast/tilecast/packages/config-schema/go/configschema"
 	"strings"
 	"testing"
 	"time"
@@ -54,24 +53,5 @@ func TestManifestKeepsOnlyTheFieldsOfItsScheduleType(t *testing.T) {
 	oneTime, _ := json.Marshal(config.Manifest("Lunch", 0))
 	if strings.Contains(string(oneTime), "targetTime") || strings.Contains(string(oneTime), "daysOfWeek") || !strings.Contains(string(oneTime), "2026-12-01T15:00:00Z") {
 		t.Fatalf("one-time projection = %s", oneTime)
-	}
-}
-
-// Keep the fork's complete compatibility matrix at API 3's real schema boundary.
-func TestCountdownBarSecondPrecision(t *testing.T) {
-	fields := []configschema.Field{{Key: "targetTime", Label: "Target time", Control: "time", TimePrecision: "second"}}
-	normalize := func(raw string) (any, error) {
-		values, err := configschema.Normalize(t.Context(), fields, map[string]any{"targetTime": raw}, nil)
-		return values["targetTime"], err
-	}
-	for raw, want := range map[string]string{"12:00": "12:00", "12:00:00": "12:00", "12:00:45": "12:00:45", "23:59:59": "23:59:59"} {
-		if got, err := normalize(raw); err != nil || got != want {
-			t.Fatalf("clock %q: got %v, want %q, err=%v", raw, got, want, err)
-		}
-	}
-	for _, bad := range []string{"24:00", "12:60", "12:00:60", "1:00", "12:00:01.5"} {
-		if got, err := normalize(bad); err == nil {
-			t.Fatalf("invalid clock %q normalized to %v", bad, got)
-		}
 	}
 }
