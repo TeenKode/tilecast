@@ -1016,6 +1016,10 @@ impl PresentationEngine {
         self.native.supports(requirements)
     }
 
+    pub fn connected_renderer_support(&self, requirements: &[player_core::RendererRequirement]) -> Option<bool> {
+        self.native.connected_support(requirements)
+    }
+
     pub fn restart_count(&self) -> u64 {
         self.restart_count
     }

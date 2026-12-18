@@ -101,6 +101,11 @@ pub trait OfflineActivationHost: Send + Sync {
     async fn health(&self) -> OfflineRendererHealth;
     async fn set_clock_offset(&self, offset_ms: i64);
     async fn supports(&self, requirements: &[RendererRequirement]) -> bool;
+    /// None means the current connection has not announced a profile. Hosts
+    /// with a synchronous capability decision keep their existing contract.
+    async fn connected_support(&self, requirements: &[RendererRequirement]) -> Option<bool> {
+        Some(self.supports(requirements).await)
+    }
     async fn show_gate(
         &self,
         gate: ActivationGate,
@@ -347,9 +352,16 @@ async fn tick<H: OfflineActivationHost>(
                     &mut resolved,
                 );
             }
-            if !host.supports(&resolved.requirements).await {
-                held_until = retry_at;
-                break 'pending;
+            match host.connected_support(&resolved.requirements).await {
+                // A last-good activation queued before renderer.ready would
+                // make an interrupted replacement wait another full grace
+                // window. Keep both durable pins; readiness wakes the driver.
+                None => return earliest(hours_wake, retry_at),
+                Some(false) => {
+                    held_until = retry_at;
+                    break 'pending;
+                }
+                Some(true) => {}
             }
             if let Some(active) = active_candidate.as_ref()
                 && let Some(current) = current.as_ref()
@@ -502,6 +514,8 @@ mod tests {
         external: AtomicBool,
         external_shown: AtomicUsize,
         yielded: AtomicUsize,
+        profile_ready: AtomicBool,
+        accepted: AtomicBool,
         supported: AtomicBool,
         evidence: AtomicBool,
         activations: AtomicUsize,
@@ -517,6 +531,8 @@ mod tests {
                 external: AtomicBool::new(false),
                 external_shown: AtomicUsize::new(0),
                 yielded: AtomicUsize::new(0),
+                profile_ready: AtomicBool::new(true),
+                accepted: AtomicBool::new(true),
                 supported: AtomicBool::new(false),
                 evidence: AtomicBool::new(false),
                 activations: AtomicUsize::new(0),
@@ -562,7 +578,7 @@ mod tests {
                 source: ActivationSource::ServerManifest,
                 manifest: Some(*digest),
                 key: key.clone(),
-                accepted: true,
+                accepted: self.accepted.load(Ordering::Relaxed),
                 evidence: self.evidence.load(Ordering::Relaxed),
                 playing: true,
             })
@@ -574,6 +590,9 @@ mod tests {
         async fn set_clock_offset(&self, _: i64) {}
         async fn supports(&self, _: &[RendererRequirement]) -> bool {
             self.supported.load(Ordering::Relaxed)
+        }
+        async fn connected_support(&self, requirements: &[RendererRequirement]) -> Option<bool> {
+            if self.profile_ready.load(Ordering::Relaxed) { Some(self.supports(requirements).await) } else { None }
         }
         async fn show_gate(
             &self,
@@ -961,6 +980,78 @@ mod tests {
         next["playlist"]["items"] = json!([{"id":uuid::Uuid::from_u128(102),"assetId":asset,"variantId":variant,"assetType":"video","deliveryPolicy":"download"}]);
         let pending = stage_pending(&rig.db, &rig.binding, next, rig.clock.now()).await;
         (pending, hash)
+    }
+
+    /// The shared driver may run before the new renderer advertises its profile.
+    /// That ordering must not put the interrupted, cleanly suspended trial
+    /// behind a whole playback grace window on the old committed content.
+    #[tokio::test]
+    async fn a_late_renderer_profile_resumes_a_suspended_trial_without_a_new_boundary() {
+        let rig = rig().await;
+        let original = Host::new();
+        original.supported.store(true, Ordering::Relaxed);
+        let mut state = rig.coordinator();
+        let committed = rig.committed(&original, &mut state, 1).await;
+        let (pending, _) = stage_media_replacement(&rig).await;
+        original.evidence.store(false, Ordering::Relaxed);
+        tick(&mut state, &original, true).await;
+        assert_eq!(original.showing(), Some(pending));
+        state.shutdown().await;
+        drop(state);
+
+        let mut restarted = rig.coordinator();
+        let fresh = Host::new();
+        fresh.profile_ready.store(false, Ordering::Relaxed);
+        tick(&mut restarted, &fresh, false).await;
+        assert_eq!(restarted.load().await.unwrap().active.unwrap().digest, committed);
+        assert_eq!(fresh.showing(), None, "an unknown profile does not queue a fallback");
+        fresh.profile_ready.store(true, Ordering::Relaxed);
+        fresh.supported.store(true, Ordering::Relaxed);
+        tick(&mut restarted, &fresh, false).await;
+        assert_eq!(fresh.showing(), Some(pending), "readiness resumes the prepared trial without waiting for grace");
+        tick(&mut restarted, &fresh, false).await;
+        assert_eq!(restarted.load().await.unwrap().active.unwrap().digest, committed, "acceptance is not evidence");
+        fresh.accepted.store(false, Ordering::Relaxed);
+        fresh.evidence.store(true, Ordering::Relaxed);
+        tick(&mut restarted, &fresh, false).await;
+        assert_eq!(restarted.load().await.unwrap().active.unwrap().digest, committed, "evidence is not acceptance");
+        fresh.accepted.store(true, Ordering::Relaxed);
+        tick(&mut restarted, &fresh, false).await;
+        assert_eq!(restarted.load().await.unwrap().active.unwrap().digest, pending);
+        assert_eq!(fresh.activations.load(Ordering::Relaxed), 1);
+        assert_eq!(fresh.promotions.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn already_ready_at_restart_selects_only_a_compatible_replacement() {
+        for supported in [false, true] {
+            let rig = rig().await;
+            let original = Host::new();
+            original.supported.store(true, Ordering::Relaxed);
+            let mut state = rig.coordinator();
+            let committed = rig.committed(&original, &mut state, 1).await;
+            let (pending, _) = stage_media_replacement(&rig).await;
+            original.evidence.store(false, Ordering::Relaxed);
+            tick(&mut state, &original, true).await;
+            assert_eq!(original.showing(), Some(pending));
+            state.shutdown().await;
+            drop(state);
+
+            let fresh = Host::new();
+            fresh.supported.store(supported, Ordering::Relaxed);
+            let mut restarted = rig.coordinator();
+            tick(&mut restarted, &fresh, false).await;
+            tick(&mut restarted, &fresh, false).await;
+            assert_eq!(fresh.showing(), Some(if supported { pending } else { committed }));
+            assert_eq!(restarted.load().await.unwrap().active.unwrap().digest, committed);
+            fresh.evidence.store(true, Ordering::Relaxed);
+            tick(&mut restarted, &fresh, false).await;
+            assert_eq!(
+                restarted.load().await.unwrap().active.unwrap().digest,
+                if supported { pending } else { committed }
+            );
+            assert_eq!(fresh.promotions.load(Ordering::Relaxed), usize::from(supported));
+        }
     }
 
     #[tokio::test]

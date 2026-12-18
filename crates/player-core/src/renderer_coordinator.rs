@@ -164,9 +164,16 @@ impl RendererCoordinator {
 
     /// Preflight an explicit requirement set before replacing the current activation.
     pub fn supports(&self, requirements: &[RendererRequirement]) -> bool {
-        let Some((connection, connected)) = &self.connected else { return false };
-        self.connection == Some(*connection)
-            && requirements.iter().all(|requirement| self.packaged.check_connected(connected, requirement).is_ok())
+        self.connected_support(requirements).unwrap_or(false)
+    }
+
+    /// No decision is possible until this connection, not an old renderer,
+    /// has supplied its profile. A known mismatch is a separate decision.
+    pub fn connected_support(&self, requirements: &[RendererRequirement]) -> Option<bool> {
+        let (connection, connected) = self.connected.as_ref()?;
+        (self.connection == Some(*connection)).then(|| {
+            requirements.iter().all(|requirement| self.packaged.check_connected(connected, requirement).is_ok())
+        })
     }
 
     pub fn clear(&mut self) {
@@ -577,6 +584,32 @@ mod tests {
         core.ready(two, ConnectedRendererProfile(support()));
         assert!(core.playback_health(now(3 * RENDERER_READY_TIMEOUT_MS)).is_healthy());
         assert_eq!(core.evaluate_recovery(now(3 * RENDERER_READY_TIMEOUT_MS)), HealAction::None);
+    }
+
+    #[test]
+    fn pending_support_is_unknown_until_current_identity_is_ready() {
+        let mut core = coordinator();
+        let required = metadata().requirements;
+        let old = uuid::Uuid::from_u128(1);
+        let live = uuid::Uuid::from_u128(2);
+        assert_eq!(core.connected_support(&required), None);
+        core.connected(old, now(0));
+        core.ready(old, ConnectedRendererProfile(support()));
+        assert_eq!(core.connected_support(&required), Some(true));
+        core.connected(live, now(1));
+        core.ready(old, ConnectedRendererProfile(support()));
+        core.disconnected(old);
+        assert_eq!(core.connected_support(&required), None);
+        core.ready(live, ConnectedRendererProfile(RendererSupport::default()));
+        core.ready(old, ConnectedRendererProfile(support()));
+        assert_eq!(core.connected_support(&required), Some(false));
+        for _ in 0..2 {
+            core.ready(live, ConnectedRendererProfile(support()));
+            assert_eq!(core.connected_support(&required), Some(true));
+        }
+        core.disconnected(live);
+        core.ready(live, ConnectedRendererProfile(support()));
+        assert_eq!(core.connected_support(&required), None);
     }
 
     #[test]
