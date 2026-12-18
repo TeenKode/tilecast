@@ -1,5 +1,5 @@
 import "./i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PluginFilters, PluginResults } from "@tilecast/catalog/plugins";
 import {
   matchesPlugin,
@@ -9,6 +9,10 @@ import {
 
 /** The plugin marketplace as a public page. Every plugin is in the HTML. */
 export function PluginDirectory({ plugins }: { plugins: PluginCard[] }) {
+  // The cards are useful before JavaScript arrives. The controlled filters
+  // must not accept the first keystroke before React has attached its events.
+  const [interactive, setInteractive] = useState(false);
+  useEffect(() => setInteractive(true), []);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<PluginCategoryFilter>("All");
   const [source, setSource] = useState("all");
@@ -34,7 +38,13 @@ export function PluginDirectory({ plugins }: { plugins: PluginCard[] }) {
   );
   return (
     <div className="grid gap-6">
-      <div data-needs-script="" data-pagefind-ignore="">
+      <fieldset
+        aria-label="Plugin filters"
+        className="m-0 min-w-0 border-0 p-0"
+        data-needs-script=""
+        data-pagefind-ignore=""
+        disabled={!interactive}
+      >
         <PluginFilters
           query={query}
           category={category}
@@ -44,7 +54,7 @@ export function PluginDirectory({ plugins }: { plugins: PluginCard[] }) {
           onCategoryChange={setCategory}
           onSourceChange={setSource}
         />
-      </div>
+      </fieldset>
       <p role="status" className="sr-only" data-pagefind-ignore="">
         {filtered &&
           `${views.length} ${views.length === 1 ? "plugin" : "plugins"}`}

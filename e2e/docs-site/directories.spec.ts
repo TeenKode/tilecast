@@ -36,6 +36,43 @@ test("plugins can be searched and filtered without changing the address", async 
   expect(new URL(page.url()).search).toBe("");
 });
 
+test("plugin cards remain usable while the filters wait for their own script", async ({
+  page,
+}) => {
+  const module = /\/_astro\/PluginDirectory\.[^/?]+\.js(?:\?.*)?$/;
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(module, async (route) => {
+    await hold;
+    await route.continue();
+  });
+  const main = page.locator("main");
+  const search = main.getByLabel(/^Search/);
+  const forms = main.getByRole("link", { name: /^Forms/ }).first();
+  const square = main.getByRole("link", { name: /^Square Menu Board/ }).first();
+  try {
+    await Promise.all([
+      page.waitForRequest(module),
+      page.goto("/plugins/", { waitUntil: "commit" }),
+    ]);
+    await expect(forms).toBeVisible();
+    await expect(forms).toHaveAttribute("href", "/plugins/forms/");
+    await expect(square).toBeVisible();
+    await expect(search).toBeDisabled();
+    await expect(main.getByRole("button", { name: "Workflow" })).toBeDisabled();
+    await expect(main.getByRole("combobox")).toBeDisabled();
+  } finally {
+    release();
+  }
+
+  await expect(search).toBeEnabled();
+  await search.fill("square");
+  await expect(square).toBeVisible();
+  await expect(main.getByRole("link", { name: /^Forms/ })).toHaveCount(0);
+});
+
 test("Widgets can be searched, and lead to the plugin that adds them", async ({
   page,
 }) => {
