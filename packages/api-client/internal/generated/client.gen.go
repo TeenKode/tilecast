@@ -18974,14 +18974,14 @@ type InstallableLinuxPlayerReleaseParams struct {
 
 // InstallableLinuxPlayerArtifactParams defines parameters for InstallableLinuxPlayerArtifact.
 type InstallableLinuxPlayerArtifactParams struct {
-	// Sha256 Exact legacy artifact digest. Required when different stable verified artifacts are cached.
-	Sha256 *string `form:"sha256,omitempty" json:"sha256,omitempty"`
+	// Sha256 Exact digest verified for the intended legacy distribution. Unpinned artifact requests are refused even for a single cached release.
+	Sha256 string `form:"sha256" json:"sha256"`
 }
 
 // HeadInstallableLinuxPlayerArtifactParams defines parameters for HeadInstallableLinuxPlayerArtifact.
 type HeadInstallableLinuxPlayerArtifactParams struct {
-	// Sha256 Exact legacy artifact digest. Required when different stable verified artifacts are cached.
-	Sha256 *string `form:"sha256,omitempty" json:"sha256,omitempty"`
+	// Sha256 Exact digest verified for the intended legacy distribution. Unpinned artifact requests are refused even for a single cached release.
+	Sha256 string `form:"sha256" json:"sha256"`
 }
 
 // PlayerSetupOptions200JSONResponseBodyDataReleasesPlayerFamily defines parameters for PlayerSetupOptions.
@@ -46922,16 +46922,12 @@ func NewInstallableLinuxPlayerArtifactRequest(server string, params *Installable
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
 
-		if params.Sha256 != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "sha256", *params.Sha256, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "sha256", params.Sha256, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
 			}
-
 		}
 
 		if encoded := queryValues.Encode(); encoded != "" {
@@ -46976,16 +46972,12 @@ func NewHeadInstallableLinuxPlayerArtifactRequest(server string, params *HeadIns
 		// per the OpenAPI spec (e.g. "color=blue,black,brown").
 		var rawQueryFragments []string
 
-		if params.Sha256 != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "sha256", *params.Sha256, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "sha256", params.Sha256, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
 			}
-
 		}
 
 		if encoded := queryValues.Encode(); encoded != "" {

@@ -244,9 +244,10 @@ func (s *server) playerServiceUnit(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(raw)
 }
 
-// A no-pin lookup remains compatible only when the cache has one distinct
-// stable verified artifact. A pin issued for metadata applies to its download.
-func (s *server) selectLegacyLinux(w http.ResponseWriter, r *http.Request) (updates.InstallableRelease, bool) {
+// Metadata discovery is safe for a single distinct stable verified artifact.
+// Retired clients which hard-code the old download URL must not receive even
+// that single artifact: only the installer knows the installed distribution.
+func (s *server) selectLegacyLinux(w http.ResponseWriter, r *http.Request, requireDigest bool) (updates.InstallableRelease, bool) {
 	var pin string
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err == nil {
@@ -261,6 +262,10 @@ func (s *server) selectLegacyLinux(w http.ResponseWriter, r *http.Request) (upda
 	}
 	if err != nil {
 		writeError(w, 400, "invalid_artifact_digest", "Provide a single lowercase SHA-256 digest.")
+		return updates.InstallableRelease{}, false
+	}
+	if requireDigest && pin == "" {
+		writeError(w, http.StatusBadRequest, "artifact_digest_required", "Legacy artifact downloads require an exact SHA-256 digest verified for the intended distribution.")
 		return updates.InstallableRelease{}, false
 	}
 	release, err := s.updates.InstallableLegacyLinux(r.Context(), pin)
@@ -282,7 +287,7 @@ func (s *server) installableLinuxRelease(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	release, ok := s.selectLegacyLinux(w, r)
+	release, ok := s.selectLegacyLinux(w, r, false)
 	if !ok {
 		return
 	}
@@ -297,7 +302,7 @@ func (s *server) installableLinuxRelease(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *server) installableLinuxArtifact(w http.ResponseWriter, r *http.Request) {
-	release, ok := s.selectLegacyLinux(w, r)
+	release, ok := s.selectLegacyLinux(w, r, true)
 	if !ok {
 		return
 	}

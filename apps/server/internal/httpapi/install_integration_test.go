@@ -441,7 +441,7 @@ func TestInstallableLinuxReleaseServesTheCachedArtifact(t *testing.T) {
 		// The checksum the script verifies has to match the bytes it receives,
 		// or every install fails on a mismatch it cannot diagnose.
 		artifact := httptest.NewRecorder()
-		env.server.installableLinuxArtifact(artifact, httptest.NewRequest(http.MethodGet, "/api/v1/install/linux/artifact", nil))
+		env.server.installableLinuxArtifact(artifact, httptest.NewRequest(http.MethodGet, "/api/v1/install/linux/artifact?sha256="+hash, nil))
 		if artifact.Code != http.StatusOK {
 			t.Fatalf("artifact status = %d", artifact.Code)
 		}
@@ -666,13 +666,19 @@ func TestLegacyLinuxSelectsExactInstalledBytesOrRefusesUnknownAndAmbiguous(t *te
 						t.Fatalf("unpinned metadata: %+v", response.Data)
 					}
 				}
-				a := httptest.NewRecorder()
-				env.server.installableLinuxArtifact(a, httptest.NewRequest("GET", path, nil))
-				if a.Code != tc.status || tc.want != "" && a.Body.String() != tc.want {
-					t.Fatalf("artifact: %d %s", a.Code, a.Body.String())
-				}
-				if tc.status != 200 && (strings.Contains(a.Body.String(), installed) || strings.Contains(a.Body.String(), different)) {
-					t.Fatal("unexpected bytes on refusal")
+				for _, method := range []string{http.MethodGet, http.MethodHead} {
+					a := httptest.NewRecorder()
+					env.server.installableLinuxArtifact(a, httptest.NewRequest(method, path, nil))
+					wantStatus := tc.status
+					if tc.query == "" {
+						wantStatus = http.StatusBadRequest
+					}
+					if a.Code != wantStatus || method == http.MethodGet && tc.want != "" && a.Body.String() != tc.want {
+						t.Fatalf("%s artifact: %d %s", method, a.Code, a.Body.String())
+					}
+					if (wantStatus != http.StatusOK || method == http.MethodHead) && (strings.Contains(a.Body.String(), installed) || strings.Contains(a.Body.String(), different)) {
+						t.Fatal("unexpected artifact bytes")
+					}
 				}
 			})
 		}
@@ -686,5 +692,15 @@ func TestLegacyLinuxSelectsExactInstalledBytesOrRefusesUnknownAndAmbiguous(t *te
 		if m.Code != 200 || !strings.Contains(m.Body.String(), "/api/v1/install/linux/artifact?sha256="+pin) {
 			t.Fatalf("single identity: %d %s", m.Code, m.Body.String())
 		}
+		// A previously downloaded client used this raw GET after discovery.
+		// A sole cached distribution is not proof of installed identity.
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			a := httptest.NewRecorder()
+			env.server.installableLinuxArtifact(a, httptest.NewRequest(method, "/api/v1/install/linux/artifact", nil))
+			if a.Code != http.StatusBadRequest || !strings.Contains(a.Body.String(), "artifact_digest_required") || strings.Contains(a.Body.String(), installed) {
+				t.Fatalf("unpinned %s with one cached digest: %d %s", method, a.Code, a.Body.String())
+			}
+		}
+
 	})
 }

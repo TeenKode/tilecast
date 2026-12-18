@@ -34,8 +34,10 @@ Keep the original files until an Edge migration is accepted. The migration tool 
 Recovery compares the SHA-256 and size of the already installed AppImage to the
 exact stable, verified cached artifact. Use the recovery script's `--check-only`
 option for a read-only check. A successful service repair does not download,
-replace, chmod or re-sign the player. An unpinned legacy download is refused
-when the cache contains more than one distinct artifact.
+replace, chmod or re-sign the player. Even when only one legacy artifact is cached, GET and HEAD
+requests for its bytes require the exact digest. Unpinned metadata discovery
+works for a single cached identity and returns the pinned recovery URL. An old
+local copy of the installer that ignores that URL will stop before replacement.
 
 If the binary is missing, or only a different release is cached, stop. Restore
 the intended binary from the same original distribution and version, verifying

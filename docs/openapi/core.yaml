@@ -278,7 +278,8 @@ paths:
       parameters:
         - in: query
           name: sha256
-          description: Exact legacy artifact digest. Required when different stable verified artifacts are cached.
+          required: true
+          description: Exact digest verified for the intended legacy distribution. Unpinned artifact requests are refused even for a single cached release.
           schema: { type: string, pattern: "^[a-f0-9]{64}$" }
       responses:
         "200":
@@ -286,11 +287,9 @@ paths:
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
-        "400": { description: Invalid digest selector }
+        "400": { description: Missing or invalid digest selector }
         "404":
           { description: No matching verified stable Linux artifact is cached }
-        "409":
-          { description: More than one artifact matches an unpinned request }
     head:
       operationId: headInstallableLinuxPlayerArtifact
       description: >-
@@ -298,15 +297,14 @@ paths:
       parameters:
         - in: query
           name: sha256
-          description: Exact legacy artifact digest. Required when different stable verified artifacts are cached.
+          required: true
+          description: Exact digest verified for the intended legacy distribution. Unpinned artifact requests are refused even for a single cached release.
           schema: { type: string, pattern: "^[a-f0-9]{64}$" }
       responses:
         "200": { description: Verified Linux Player AppImage metadata }
-        "400": { description: Invalid digest selector }
+        "400": { description: Missing or invalid digest selector }
         "404":
           { description: No matching verified stable Linux artifact is cached }
-        "409":
-          { description: More than one artifact matches an unpinned request }
   /api/v1/install/edge:
     get:
       operationId: edgeInstallAvailability

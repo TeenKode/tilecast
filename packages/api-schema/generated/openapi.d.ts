@@ -18000,9 +18000,9 @@ export interface operations {
   };
   installableLinuxPlayerArtifact: {
     parameters: {
-      query?: {
-        /** @description Exact legacy artifact digest. Required when different stable verified artifacts are cached. */
-        sha256?: string;
+      query: {
+        /** @description Exact digest verified for the intended legacy distribution. Unpinned artifact requests are refused even for a single cached release. */
+        sha256: string;
       };
       header?: never;
       path?: never;
@@ -18019,7 +18019,7 @@ export interface operations {
           "application/octet-stream": string;
         };
       };
-      /** @description Invalid digest selector */
+      /** @description Missing or invalid digest selector */
       400: {
         headers: {
           [name: string]: unknown;
@@ -18033,20 +18033,13 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description More than one artifact matches an unpinned request */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
     };
   };
   headInstallableLinuxPlayerArtifact: {
     parameters: {
-      query?: {
-        /** @description Exact legacy artifact digest. Required when different stable verified artifacts are cached. */
-        sha256?: string;
+      query: {
+        /** @description Exact digest verified for the intended legacy distribution. Unpinned artifact requests are refused even for a single cached release. */
+        sha256: string;
       };
       header?: never;
       path?: never;
@@ -18061,7 +18054,7 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description Invalid digest selector */
+      /** @description Missing or invalid digest selector */
       400: {
         headers: {
           [name: string]: unknown;
@@ -18070,13 +18063,6 @@ export interface operations {
       };
       /** @description No matching verified stable Linux artifact is cached */
       404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description More than one artifact matches an unpinned request */
-      409: {
         headers: {
           [name: string]: unknown;
         };
