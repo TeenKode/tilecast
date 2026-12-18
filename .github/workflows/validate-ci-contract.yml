@@ -18,6 +18,8 @@ jobs:
           cache: npm
       - name: Validate dependency-free CI helpers
         run: node --test scripts/ci/doctor.test.mjs scripts/ci/required.test.mjs scripts/ci/demo-schedule-window.test.mjs
+      - name: Verify SDK and integration license redistribution
+        run: node --test scripts/ci/licensing.test.mjs
       # The release pipeline test builds tilecast-release-verify from the server module.
       - uses: actions/setup-go@v7
         with:

@@ -94,6 +94,14 @@ const edgeAreas = areas.filter((area) => area.startsWith("edge_"));
 
 // Rules compose: a protocol file inside the server selects both rules.
 const rules = [
+  // These explicit redistribution notices are read byte-for-byte by
+  // scripts/ci/licensing.test.mjs in the CI-contract lane. Package contents
+  // retain their own code consumers. Do not automatically own a new package
+  // or give every file named LICENSE a pass.
+  [
+    /^(?:LICENSE|docs\/openapi\/LICENSE|packages\/(?:api-client|api-schema|config-schema(?:\/go)?|data-source-sdk|layout-schema|manifest-schema|package-guest-sdk|package-sdk(?:\/go)?|package-samples\/(?:hello-services|shared-storage|repository-status)|package-template|plugin-sdk(?:\/go)?|settings-schema|widget-kit|widget-sdk)\/LICENSE)$/,
+    ["ci"],
+  ],
   [/^apps\/dashboard\//, ["dashboard"]],
   // The Studio accessibility suite runs in the Dashboard workflow.
   [/^e2e\/accessibility\//, ["dashboard"]],

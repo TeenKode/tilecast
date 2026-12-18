@@ -1007,3 +1007,67 @@ test("the shared security host and corpus select the Android lane", () => {
   ])
     assert.ok(selected([path]).includes("android"), path);
 });
+
+test("redistributed schema licenses select the actual license contract, not arbitrary packages", () => {
+  assert.match(
+    readFileSync(
+      new URL(
+        "../../.github/workflows/validate-ci-contract.yml",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+    /^\s*run: node --test scripts\/ci\/licensing\.test\.mjs\s*$/m,
+  );
+  for (const name of [
+    "api-schema",
+    "layout-schema",
+    "manifest-schema",
+    "settings-schema",
+  ]) {
+    assert.deepEqual(selected([`packages/${name}/LICENSE`]), ["ci"], name);
+  }
+  for (const path of [
+    "LICENSE",
+    "docs/openapi/LICENSE",
+    "packages/config-schema/go/LICENSE",
+    "packages/package-samples/hello-services/LICENSE",
+  ]) {
+    assert.equal(affected([path]).ci, true, path);
+  }
+  assert.throws(
+    () => affected(["packages/not-registered/LICENSE"]),
+    /Unowned shared package path/,
+  );
+  assert.throws(
+    () => affected(["packages/api-schema/unregistered-owner-input.txt"]),
+    /Unowned shared package path/,
+  );
+});
+
+test("a mixed fork integration selects the license consumer alongside platform gates", () => {
+  const selected = affected([
+    "packages/api-schema/LICENSE",
+    "packages/manifest-schema/LICENSE",
+    "packages/settings-schema/LICENSE",
+    "packages/layout-schema/LICENSE",
+    "apps/server/internal/httpapi/install.go",
+    "apps/dashboard/src/navigation/navigationManifest.test.ts",
+    "apps/player-android/app/build.gradle.kts",
+    "apps/player-windows/Cargo.toml",
+    "apps/edge/tilecastd/src/telemetry.rs",
+    "crates/player-core/src/telemetry.rs",
+  ]);
+  for (const name of [
+    "ci",
+    "server",
+    "dashboard",
+    "android",
+    "windows",
+    "edge_rust",
+    "edge_activity",
+    "player_core",
+  ]) {
+    assert.equal(selected[name], true, name);
+  }
+});
