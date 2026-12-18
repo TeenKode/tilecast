@@ -18,7 +18,7 @@ type tableSink struct{}
 
 func (tableSink) Emit(ctx context.Context, tx pgx.Tx, event coreevents.Event) error {
 	payload, _ := event.Payload.(coreevents.Takeover)
-	_, err := tx.Exec(ctx, `INSERT INTO test_takeover_events(name,takeover_id,reason,at) VALUES($1,$2,$3,$4)`,
+	_, err := tx.Exec(ctx, `INSERT INTO test_takeover_evidence.events(name,takeover_id,reason,at) VALUES($1,$2,$3,$4)`,
 		event.Name, payload.TakeoverID, payload.Reason, payload.At)
 	return err
 }
@@ -26,10 +26,17 @@ func (tableSink) Emit(ctx context.Context, tx pgx.Tx, event coreevents.Event) er
 func withEventTable(t *testing.T, f *takeoverFixture) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := f.pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS test_takeover_events(name text NOT NULL, takeover_id uuid NOT NULL, reason text NOT NULL, at timestamptz NOT NULL)`); err != nil {
+	// This cross-connection transaction witness belongs to the test, not to
+	// Tilecast's authenticated public schema. Never leave an extra managed table.
+	if _, err := f.pool.Exec(ctx, `CREATE SCHEMA test_takeover_evidence`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.pool.Exec(ctx, `TRUNCATE test_takeover_events`); err != nil {
+	t.Cleanup(func() {
+		if _, err := f.pool.Exec(context.Background(), `DROP TABLE IF EXISTS test_takeover_evidence.events; DROP SCHEMA test_takeover_evidence`); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := f.pool.Exec(ctx, `CREATE TABLE test_takeover_evidence.events(name text NOT NULL, takeover_id uuid NOT NULL, reason text NOT NULL, at timestamptz NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	f.service.SetEvents(tableSink{})
@@ -45,7 +52,7 @@ func (f *takeoverFixture) endedEvents(t *testing.T, id uuid.UUID) (int, time.Tim
 	t.Helper()
 	var count int
 	var at *time.Time
-	if err := f.pool.QueryRow(context.Background(), `SELECT count(*), max(at) FROM test_takeover_events WHERE name=$1 AND takeover_id=$2 AND reason='expired'`,
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(*), max(at) FROM test_takeover_evidence.events WHERE name=$1 AND takeover_id=$2 AND reason='expired'`,
 		plugin.CoreTakeoverEnded, id).Scan(&count, &at); err != nil {
 		t.Fatal(err)
 	}

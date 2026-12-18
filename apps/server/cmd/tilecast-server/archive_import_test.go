@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tilecast/tilecast/apps/server/internal/backup"
@@ -17,27 +19,58 @@ import (
 
 func stagedArchiveBytes(t *testing.T, content string) []byte {
 	t.Helper()
-	data := []byte(content)
-	sum := sha256.Sum256(data)
-	manifest := backup.Manifest{
-		FormatVersion: backup.FormatVersion, SchemaVersion: 1,
-		InstallationID: "7d1f0c2e-3a4b-4c5d-8e6f-112233445566",
-		Database:       backup.DatabaseManifest{Tables: []backup.TableDump{{Name: "users", ArchivePath: "db/users.csv"}}},
-		Files:          []backup.ManifestFile{{Path: "db/users.csv", SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}},
+	// Schema 1 has exactly these four tables. Build the same gzip-wrapped
+	// PostgreSQL COPY members as the real backup writer, not a one-table
+	// tar fragment that could never describe a restorable installation.
+	if strings.ContainsAny(content, "\\\t\r\n") {
+		t.Fatal("invalid synthetic COPY field")
+	}
+	manifest := backup.Manifest{FormatVersion: backup.FormatVersion, SchemaVersion: 1,
+		InstallationID: "7d1f0c2e-3a4b-4c5d-8e6f-112233445566"}
+	type entry struct {
+		name string
+		data []byte
+	}
+	var entries []entry
+	for _, table := range []string{"audit_logs", "organization_settings", "sessions", "users"} {
+		path := "db/" + table + ".copy.gz"
+		var data bytes.Buffer
+		compressed := gzip.NewWriter(&data)
+		var rows int64
+		if table == "users" {
+			// Disabled synthetic user; the contents distinguish two valid archives.
+			values := []string{"ff371726-0098-4965-a40d-f442a63f90a7", content, "sample", "disabled", "viewer", "f", "2026-01-01 00:00:00+00", `\N`}
+			if _, err := compressed.Write([]byte(strings.Join(values, "\t") + "\n")); err != nil {
+				t.Fatal(err)
+			}
+			rows = 1
+		}
+		if err := compressed.Close(); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data.Bytes())
+		manifest.Database.Tables = append(manifest.Database.Tables, backup.TableDump{Name: table, Rows: rows, ArchivePath: path})
+		manifest.Files = append(manifest.Files, backup.ManifestFile{Path: path, SizeBytes: int64(data.Len()), SHA256: hex.EncodeToString(sum[:])})
+		entries = append(entries, entry{path, data.Bytes()})
 	}
 	for _, name := range backup.RequiredComponents {
-		manifest.Components = append(manifest.Components, backup.ManifestComponent{Name: name})
+		component := backup.ManifestComponent{Name: name}
+		if name == backup.ComponentDatabase {
+			component.FileCount = len(manifest.Files)
+			for _, f := range manifest.Files {
+				component.TotalBytes += f.SizeBytes
+			}
+		}
+		manifest.Components = append(manifest.Components, component)
 	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
+	entries = append(entries, entry{backup.ManifestPath, encoded})
 	var buffer bytes.Buffer
 	writer := tar.NewWriter(&buffer)
-	for _, entry := range []struct {
-		name string
-		data []byte
-	}{{"db/users.csv", data}, {backup.ManifestPath, encoded}} {
+	for _, entry := range entries {
 		if err := writer.WriteHeader(&tar.Header{Name: entry.name, Mode: 0o640, Size: int64(len(entry.data))}); err != nil {
 			t.Fatal(err)
 		}
