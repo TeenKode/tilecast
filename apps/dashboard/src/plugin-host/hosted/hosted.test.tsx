@@ -311,7 +311,7 @@ describe("hosted instance editor for Countdown Bar", () => {
     await waitFor(() =>
       expect(screen.getByLabelText("Name")).toHaveValue("Lunch"),
     );
-    const clock = screen.getByLabelText("Time") as HTMLInputElement;
+    const clock = screen.getByLabelText<HTMLInputElement>("Time");
     expect(clock).toHaveAttribute("step", "1");
     expect(clock.value).toMatch(/:45$/);
     const newClock = clock.value.slice(0, 6) + "52";
