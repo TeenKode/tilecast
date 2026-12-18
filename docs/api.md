@@ -82,8 +82,8 @@ verified artifacts selected by the operator.
 - `GET /install.sh` — Retired Legacy Linux recovery script with this server's public URL embedded by default. It refuses fresh installations and account creation. Use `?network=local` to embed the configured local Player origin; `?network=public` explicitly selects the default.
 - `GET /install-airplay.sh` — AirPlay support installer with this server's public URL embedded.
 - `GET /install/tilecast-player.service` — managed Linux user-service template.
-- `GET /api/v1/install/linux` — metadata and SHA-256 for the latest stable, verified, cached Linux Player release.
-- `GET|HEAD /api/v1/install/linux/artifact` — that verified AppImage.
+- `GET /api/v1/install/linux?sha256=<verified-sha256>` returns metadata for those exact stable, verified, cached Legacy Linux bytes. Without a digest, discovery succeeds only for a single distinct cached identity; multiple identities return `409`.
+- `GET|HEAD /api/v1/install/linux/artifact?sha256=<verified-sha256>` requires the intended distribution’s verified 64-character lowercase hexadecimal digest, even when only one release is cached. Use the pinned `artifactUrl` from matching metadata. An unpinned artifact request returns `400`, not a substitute package.
 - `GET|HEAD /api/v1/install/airplay/uxplay` — embedded UxPlay 1.73.6 source archive.
 - `GET /api/v1/install/airplay/uxplay.sha256` — pinned SHA-256 for that archive.
 - `GET /install-presentation-network.sh` — Linux installer for the root-owned

@@ -19,13 +19,16 @@ func TestSavedLegacyRecoveryStopsBeforeReplacingItsSyntheticPlayer(t *testing.T)
 	withActivityDatabase(t, func(env activityTestEnvironment) {
 		root := t.TempDir()
 		env.server.updates = newTestUpdateService(t, env, root)
-		body := []byte("inert fixture bytes, not executable")
-		cacheLinuxRelease(t, env, root, body)
+		body := []byte("inert installed fixture, never executed")
+		other := cacheLinuxRelease(t, env, root, []byte("distinct inert cached distribution, never delivered"))
+		if other == fmt.Sprintf("%x", sha256.Sum256(body)) {
+			t.Fatal("fixture identities must differ")
+		}
 		meta := httptest.NewRecorder()
 		env.server.installableLinuxRelease(meta, httptest.NewRequest("GET", "/api/v1/install/linux", nil))
 		refused := httptest.NewRecorder()
 		env.server.installableLinuxArtifact(refused, httptest.NewRequest("GET", "/api/v1/install/linux/artifact", nil))
-		if meta.Code != 200 || refused.Code != 400 || !strings.Contains(refused.Body.String(), "artifact_digest_required") {
+		if meta.Code != 200 || !strings.Contains(meta.Body.String(), other) || refused.Code != 400 || !strings.Contains(refused.Body.String(), "artifact_digest_required") {
 			t.Fatalf("saved-client protocol: metadata=%d, raw GET=%d", meta.Code, refused.Code)
 		}
 
@@ -115,7 +118,7 @@ esac`,
 			if err != nil || len(entries) != 1 {
 				t.Fatalf("temporary download was not cleaned up: %v", err)
 			}
-			t.Log("full historical source verified by SHA-256; metadata only, raw GET refused, inert fixture AND mode/inode/mtime preserved")
+			t.Log("full historical source verified by SHA-256; sole different cached identity disclosed only as metadata, raw GET refused; installed inert bytes, mode, inode and mtime preserved")
 		})
 	})
 }
