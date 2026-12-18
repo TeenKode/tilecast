@@ -12,7 +12,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { test } from "node:test";
-import { changedFiles } from "./format-changed.mjs";
+import {
+  changedFiles,
+  formatBatches,
+  FORMAT_PATH_BYTES,
+} from "./format-changed.mjs";
+
+test("large integration diffs keep every path, in order, within the CLI byte limit", () => {
+  const files = Array.from(
+    { length: 5000 },
+    (_, i) => `apps/dashboard/пример ${i}/-component.tsx`,
+  );
+  const batches = formatBatches(files);
+  assert.ok(batches.length > 1);
+  assert.deepEqual(
+    batches.flat(),
+    files.map((file) => `./${file}`),
+  );
+  for (const args of batches) {
+    assert.ok(
+      args.reduce((n, arg) => n + Buffer.byteLength(arg) + 1, 0) <=
+        FORMAT_PATH_BYTES,
+    );
+  }
+  assert.deepEqual(formatBatches([]), []);
+});
 
 test("changed formatting paths include rename destinations and spaces, not deletions or symbolic links", () => {
   const repo = mkdtempSync(join(tmpdir(), "tilecast-format-changed-"));

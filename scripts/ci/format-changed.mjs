@@ -26,6 +26,30 @@ export function changedFiles(baseSha, cwd = process.cwd()) {
     .filter((file) => !lstatSync(join(cwd, file)).isSymbolicLink());
 }
 
+// npx wraps the command in a single shell argument; a real full fork diff
+// exceeded 219 KB before Prettier even started. Pass path arguments to the
+// installed CLI directly, in bounded batches, without dropping any path.
+export const FORMAT_PATH_BYTES = 16 * 1024;
+
+export function formatBatches(files, limit = FORMAT_PATH_BYTES) {
+  const batches = [];
+  let batch = [];
+  let bytes = 0;
+  for (const file of files) {
+    const arg = `./${file}`;
+    const size = Buffer.byteLength(arg) + 1;
+    if (batch.length > 0 && bytes + size > limit) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(arg);
+    bytes += size;
+  }
+  if (batch.length > 0) batches.push(batch);
+  return batches;
+}
+
 export function main() {
   const baseSha = process.env.FORMAT_BASE_SHA;
   if (!baseSha) {
@@ -40,17 +64,20 @@ export function main() {
     return;
   }
 
-  execFileSync(
-    "npx",
-    [
-      "prettier",
-      "--check",
-      "--ignore-unknown",
-      "--",
-      ...files.map((file) => `./${file}`),
-    ],
-    { stdio: "inherit" },
+  const prettier = join(
+    process.cwd(),
+    "node_modules",
+    "prettier",
+    "bin",
+    "prettier.cjs",
   );
+  for (const batch of formatBatches(files)) {
+    execFileSync(
+      process.execPath,
+      [prettier, "--check", "--ignore-unknown", "--", ...batch],
+      { stdio: "inherit" },
+    );
+  }
 }
 
 if (
