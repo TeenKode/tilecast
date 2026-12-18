@@ -13,6 +13,48 @@ esac
 export TILECAST_FORK_IMAGE="$image"
 project="${COMPOSE_PROJECT_NAME:-tilecast-power-test}"
 compose=(docker compose -p "$project" --env-file deploy/docker/.env -f deploy/docker/compose.yml -f deploy/fork/compose.yml)
+
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+image_id() { docker image inspect --format '{{.Id}}' "$1"; }
+
+rollback="tilecast-rollback:${project}-previous"
+candidate="tilecast-rollback:${project}-candidate"
+old_container="$("${compose[@]}" ps -q server)"
+# The configured reference may point to different bytes than this container.
+if [ -z "$old_container" ] ||
+   ! old_id="$(docker inspect --type container --format '{{.Image}}' "$old_container")" ||
+   ! [[ "$old_id" =~ ^sha256:[0123456789abcdef]{64}$ ]]; then
+  fail 'Cannot identify the running server image by its full SHA-256 ID. No update attempted.'
+fi
+if ! present_id="$(image_id "$old_id")" || [ "$present_id" != "$old_id" ]; then
+  fail 'The running server image is not available locally with its expected ID. No update attempted.'
+fi
+
+# Keep recovery evidence from an earlier failed update; reuse only an exact match.
+existing_candidate="$(docker image ls --quiet --no-trunc "$candidate")" ||
+  fail 'Cannot determine whether a rollback staging tag already exists. No update attempted.'
+if [ -n "$existing_candidate" ] && [ "$existing_candidate" != "$old_id" ]; then
+  fail 'An existing rollback staging tag points to another image. Leave it in place and resolve it before retrying.'
+fi
+created_candidate=0
+if [ -z "$existing_candidate" ]; then
+  docker image tag "$old_id" "$candidate" || fail 'Could not stage the exact running server image.'
+  created_candidate=1
+fi
+
+verify_candidate() {
+  if [ "$(image_id "$candidate" 2>/dev/null || true)" = "$old_id" ]; then
+    return
+  fi
+  # Remove only a tag we created that still resolves to the image we tagged.
+  # A tag with an unknown or different ID is not ours to remove.
+  if [ "$created_candidate" -eq 1 ] && [ "$(image_id "$candidate" 2>/dev/null || true)" = "$old_id" ]; then
+    docker image rm "$candidate" || true
+  fi
+  fail 'Could not verify the rollback staging image. The server was not replaced.'
+}
+verify_candidate
+
 backup="${TILECAST_BACKUP_ROOT:-/opt/tilecast-backups}/$project-$(date -u +%Y%m%dT%H%M%SZ)"
 install -d -m 700 "$backup"
 "${compose[@]}" exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$backup/database.dump"
@@ -20,15 +62,9 @@ test -s "$backup/database.dump"
 cp deploy/docker/.env "$backup/server.env"
 chmod 600 "$backup"/*
 
-# Pin the existing image before pulling a potentially mutable tag.
-rollback="tilecast-rollback:${project}-previous"
-candidate="tilecast-rollback:${project}-candidate"
-old_container="$("${compose[@]}" ps -q server)"
-test -n "$old_container"
-old_ref="$(docker inspect --format '{{.Config.Image}}' "$old_container")"
-docker image tag "$old_ref" "$candidate"
-
+verify_candidate
 "${compose[@]}" pull server
+verify_candidate
 "${compose[@]}" up -d --no-build --wait server
 python3 - "$image" <<'PY'
 import pathlib, sys
@@ -40,13 +76,14 @@ printf '%s\n' "$image" > deploy/fork/installed-image
 
 # Never clean images before Compose reports the new server healthy.
 current_id="$(docker image inspect "$image" --format '{{.Id}}')"
-candidate_id="$(docker image inspect "$candidate" --format '{{.Id}}')"
 old_rollback_id="$(docker image inspect "$rollback" --format '{{.Id}}' 2>/dev/null || true)"
-if [ "$current_id" != "$candidate_id" ]; then
-  docker image tag "$candidate" "$rollback"
+if [ "$current_id" != "$old_id" ]; then
+  docker image tag "$old_id" "$rollback"
 fi
 rollback_id="$(docker image inspect "$rollback" --format '{{.Id}}' 2>/dev/null || true)"
-docker image rm "$candidate" || true
+if [ "$(image_id "$candidate" 2>/dev/null || true)" = "$old_id" ]; then
+  docker image rm "$candidate" || true
+fi
 
 # Only remove fork references; never force removal or prune volumes.
 if refs="$(docker image ls --digests --format '{{.Repository}} {{.Tag}} {{.Digest}}')"; then
