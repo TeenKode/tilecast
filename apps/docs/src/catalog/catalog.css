@@ -104,6 +104,12 @@
   }
 }
 
+/* Plugin filters are disabled until React attaches their events. Do not
+   fade their text in after they become interactive. */
+.tc-catalog fieldset[data-needs-script] [data-slot="toggle-group-item"] {
+  transition-property: color, background-color, border-color, box-shadow;
+}
+
 /* The components draw their own focus ring. The site's outline is outside
    every layer, so this must be too. */
 :is(.tc-catalog, [data-base-ui-portal]) .outline-none:focus-visible {

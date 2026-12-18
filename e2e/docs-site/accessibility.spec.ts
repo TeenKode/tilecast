@@ -66,6 +66,53 @@ for (const theme of ["light", "dark"] as const) {
   }
 }
 
+test("plugin category buttons have full opacity as soon as they are enabled", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  let hydrate!: () => void;
+  const hydrationAllowed = new Promise<void>((resolve) => {
+    hydrate = resolve;
+  });
+  await page.route("**/_astro/PluginDirectory.*.js", async (route) => {
+    await hydrationAllowed;
+    await route.fallback();
+  });
+
+  try {
+    await page.goto("/plugins/", { waitUntil: "commit" });
+    const filters = page.getByRole("group", { name: "Plugin filters" });
+    await expect(filters).toHaveAttribute("disabled", "");
+    const all = filters.getByRole("button", { name: "All", exact: true });
+    await expect(all).toBeDisabled();
+    await expect(all).toHaveCSS("opacity", "0.5");
+
+    // Sample computed styles when the browser removes the native disabled
+    // state, before a CSS transition could finish.
+    const firstEnabled = await filters.evaluateHandle((fieldset) => ({
+      opacity: new Promise<number[]>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (fieldset.hasAttribute("disabled")) return;
+          observer.disconnect();
+          resolve(
+            [
+              ...fieldset.querySelectorAll('[data-slot="toggle-group-item"]'),
+            ].map((button) => Number(getComputedStyle(button).opacity)),
+          );
+        });
+        observer.observe(fieldset, { attributeFilter: ["disabled"] });
+      }),
+    }));
+
+    hydrate();
+    const opacity = await firstEnabled.evaluate((sample) => sample.opacity);
+    expect(opacity.length).toBeGreaterThan(1);
+    expect(opacity).toEqual(opacity.map(() => 1));
+  } finally {
+    hydrate();
+  }
+});
+
 test("the Setup Advisor works from the keyboard and names a method", async ({
   page,
 }) => {
