@@ -45,11 +45,11 @@ export function AppSidebar({
     setOpenMobile(false);
   }, [key, setOpenMobile]);
   const markOnly = !isMobile && !open && collapseMode === "icon";
-  // Include the fork's visible TEST label in the link's accessible name.
-  // The collapsed, icon-only link has no such badge.
+  // Keep the visible badge outside parentheses so it counts as part of the
+  // link name. The collapsed, icon-only link has no such badge.
   const brandName = markOnly
     ? t("brand.home")
-    : `${t("brand.home")} (${t("common:testEnvironment")})`;
+    : `${t("brand.home")}: ${t("common:testEnvironment")}`;
   const activeId = resolveActiveDestination(
     pathname,
     navigation.destinations,

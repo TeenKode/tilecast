@@ -62,7 +62,7 @@ describe("SidebarNavigation", () => {
     renderNav();
 
     const brand = screen.getByRole("link", {
-      name: "Tilecast Overview (TEST)",
+      name: "Tilecast Overview: TEST",
     });
     expect(brand.textContent).toContain("TEST");
     const routes = {
