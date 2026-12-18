@@ -12,6 +12,8 @@ widgets/visual/playwright-report/
 packages/edge-protocol/fixtures/media/
 # Signed bytes: the signature covers the exact file.
 packages/edge-protocol/fixtures/update-envelope/
+# Preserve the exact public Managed trust root copied from the metadata branch.
+apps/supervisor/internal/release/trust/root.json
 # Xcode writes asset catalog JSON in its own format.
 apps/ios/**/*.xcassets/
 apps/ios/**/.build/
@@ -20,9 +22,27 @@ apps/ios/**/DerivedData/
 # documents. Formatting these independently changes validated frame digests;
 # the SDK and device tests verify source/frame parity instead.
 packages/player-contracts/fixtures/widget-package/*.js
+packages/player-contracts/fixtures/extension-security/*.js
 apps/player-android/app/src/androidTest/assets/widget-*-frame.html
+apps/player-android/app/src/androidTest/assets/plugin-security-frame.html
 apps/setup-relay/.wrangler/
 apps/setup-relay/dist/
 apps/setup-relay/build/
 # Wrangler writes this file; CI regenerates it and compares the bytes.
 apps/setup-relay/worker-configuration.d.ts
+# The Server's service registry writes this file; a Go test compares the bytes.
+packages/plugin-sdk/server-services.json
+apps/mosaic/.wrangler/
+apps/mosaic/dist/
+apps/mosaic/dist-staging/
+apps/mosaic/dist-production/
+apps/mosaic/worker-configuration.d.ts
+# rrweb recordings are generated, compact JSON; keep the shipped replay small.
+apps/docs/public/product-tour/*.light.json
+apps/docs/public/product-tour/*.dark.json
+# Generated from the Server service registry; a Go test compares the bytes.
+packages/plugin-sdk/server-services.json
+# Written by apps/server/cmd/tilecast-public-catalog.
+apps/docs/src/catalog/marketplace/packages.json
+# Normalized wire fixture from the isolated Go demo exporter.
+apps/dashboard/demo/seed.json

@@ -88,6 +88,21 @@ impl player_core::ManifestWorkerHost for PreparationHost {
             player_core::ManifestWorkerFailure { kind, reason: error.reason_code() }
         })
     }
+    async fn repair_active(
+        &self,
+        active: &edge_state::repo::manifests::StoredManifest,
+    ) -> Result<Prepared, player_core::ManifestWorkerFailure> {
+        let plan = OriginSources { server: &self.server };
+        let failure =
+            |reason| player_core::ManifestWorkerFailure { kind: player_core::ManifestFailureKind::Retryable, reason };
+        let core = self.context.core.as_ref().ok_or_else(|| failure("state_error"))?.manifests();
+        let store = self.context.cas.as_ref().ok_or_else(|| failure("content_store_unavailable"))?;
+        let result = core.repair_active(store, &plan, active).await.map_err(|error| failure(error.reason_code()))?;
+        if result == Prepared::Repaired {
+            self.context.manifest_wake.notify_one();
+        }
+        Ok(result)
+    }
 }
 
 struct Host(Arc<DaemonContext>);
@@ -219,19 +234,28 @@ fn iso(ms: i64) -> Option<String> {
 /// committed and pending manifest versions, and what the renderer is actually
 /// showing and why.
 pub async fn build_heartbeat(context: &DaemonContext) -> serde_json::Value {
-    let (renderer, current, current_item, remote_web_available, recovery, native_services) = {
+    let (
+        renderer,
+        current,
+        current_item,
+        can_report_playback,
+        (advertised, remote_web_available),
+        recovery,
+        native_services,
+    ) = {
         let presentation = context.presentation.lock().await;
-        let (remote_web, connected, restarting) = presentation.remote_web();
         (
             presentation.status(),
             presentation.current().cloned(),
             presentation.current_item(),
-            connected && !restarting && remote_web.is_some_and(|status| status.available),
+            presentation.can_report_playback(),
+            presentation.advertised_support(),
             presentation.recovery_report(),
             presentation.native_plugin_capabilities(),
         )
     };
-    let healthy = renderer.state.as_str() == "healthy"
+    let healthy = can_report_playback
+        && renderer.state.as_str() == "healthy"
         && current
             .as_ref()
             .is_some_and(|active| active.source == crate::presentation::ActivationSource::ServerManifest)
@@ -249,29 +273,17 @@ pub async fn build_heartbeat(context: &DaemonContext) -> serde_json::Value {
         })
     };
     let uptime = ((context.now().unix_millis() - context.started_at.unix_millis()).max(0) / 1000) as u64;
-    let native: serde_json::Map<String, serde_json::Value> = crate::manifest::profile::NATIVE_CAPABILITIES
-        .iter()
-        .chain(crate::widget_capabilities::WIDGET_COMPONENTS)
-        .chain(std::iter::once(&(
-            edge_protocol::frames::EXTERNAL_RUNTIME_CAPABILITY,
-            edge_protocol::frames::EXTERNAL_RUNTIME_FRAME_VERSION,
-        )))
-        // The external Plugin surface ABI is independent of the Widget frame
-        // ABI above; neither implies the other.
-        .chain(std::iter::once(&(
-            edge_protocol::frames::EXTERNAL_PLUGIN_RUNTIME_CAPABILITY,
-            edge_protocol::frames::EXTERNAL_PLUGIN_RUNTIME_VERSION,
-        )))
-        .chain(std::iter::once(&("media-streaming", 1)))
-        .map(|(name, version)| ((*name).to_owned(), serde_json::json!(version)))
-        // Plugin API v2: the same host and services the packaged Runtime
-        // reports through the WPE bridge's pluginState flag.
-        .chain(
-            player_core::shared_runtime_plugin_capabilities()
-                .map(|(name, version)| (name.to_owned(), serde_json::json!(version))),
-        )
+    // Capabilities follow the last ready renderer's report inside the
+    // installed release, so they do not change while a renderer restarts.
+    // Stream-backed video is a daemon facility, not a Runtime one, so the
+    // daemon reports it itself.
+    let native: serde_json::Map<String, serde_json::Value> = advertised
+        .capability_table()
+        .into_iter()
+        .chain(std::iter::once(("media-streaming".to_owned(), 1)))
         // Native services this build provides, reported as they are.
-        .chain(native_services.into_iter().map(|(name, version)| (name, serde_json::json!(version))))
+        .chain(native_services)
+        .map(|(name, version)| (name, serde_json::json!(version)))
         .collect();
     let mut heartbeat = serde_json::json!({
         "screenWidth": 0,
@@ -290,9 +302,12 @@ pub async fn build_heartbeat(context: &DaemonContext) -> serde_json::Value {
         "recoveryLevel": recovery.snapshot.escalation_step,
         "recoveryCount": recovery.snapshot.ladder_runs,
         "rendererRestartCount": recovery.restart_count,
-        "presentationSchemaVersions": crate::manifest::profile::PRESENTATION_SCHEMAS,
+        "presentationSchemaVersions": advertised.presentation_schemas(),
         "nativePresentationCapabilities": native,
-        "webRuntimeVersion": if remote_web_available { crate::manifest::profile::WEB_RUNTIME_VERSION } else { 0 },
+        "webRuntimeVersion": match advertised.web_remote_version() {
+            Some(version) if remote_web_available => version,
+            _ => 0,
+        },
     });
     // `lastMeaningfulProgressAt` is a telemetry field, not a heartbeat one:
     // the server's strict HTTP heartbeat decoding refuses the whole message
@@ -304,7 +319,9 @@ pub async fn build_heartbeat(context: &DaemonContext) -> serde_json::Value {
     }
     // Categorized renderer facts. Each is omitted when unknown: the server
     // tells "not reported" apart from a zero or empty value.
-    if let Some(code) = renderer.last_error_code.as_ref() {
+    if let Some(code) = crate::renderer_startup::failure(&renderer).await {
+        heartbeat["lastRendererFailure"] = serde_json::Value::String(code.to_owned());
+    } else if let Some(code) = renderer.last_error_code.as_ref() {
         heartbeat["lastRendererFailure"] = serde_json::Value::String(code.as_str().to_owned());
     }
     if let Some((reason, at)) = recovery.last_restart.as_ref() {
@@ -336,7 +353,8 @@ pub async fn build_heartbeat(context: &DaemonContext) -> serde_json::Value {
             if let Some(next) = identity.next_transition_ms.and_then(iso) {
                 heartbeat["nextTransitionAt"] = serde_json::json!(next);
             }
-            if let Some((item, _)) = current_item.as_ref()
+            if can_report_playback
+                && let Some((item, _)) = current_item.as_ref()
                 && let Some(item) = heartbeat_item_id(item)
             {
                 // The item's start time is not a heartbeat field: the server's

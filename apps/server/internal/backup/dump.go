@@ -5,27 +5,38 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/tilecast/tilecast/apps/server/internal/database"
+	"github.com/tilecast/tilecast/apps/server/internal/pluginsecrets"
+	"github.com/tilecast/tilecast/apps/server/internal/schemaorigin"
 )
 
 // snapshotInfo carries everything read from the database inside one
 // REPEATABLE READ snapshot.
 type snapshotInfo struct {
+	SchemaLineage    string
+	SchemaProof      string
 	SchemaVersion    int64
 	InstallationID   string
 	OrganizationName string
 	Tables           []TableDump
 	Sequences        []SequenceState
+	PluginSecrets    *PluginSecretsManifest
+	DirectUploads    []releaseArtifact
+	// MediaFiles are the archive paths of the media files that active asset
+	// variants in this snapshot refer to.
+	MediaFiles []string
 }
 
 // dumpDatabase writes one gzipped COPY dump per table into the archive from
 // a single repeatable-read snapshot, so every table reflects the same moment
 // in time. Table dumps are spooled to a temporary file first because tar
 // headers need the exact size up front.
-func dumpDatabase(ctx context.Context, db *pgxpool.Pool, writer *archiveWriter, spoolDir string, progress func(string)) (snapshotInfo, error) {
+func dumpDatabase(ctx context.Context, db *pgxpool.Pool, writer *archiveWriter, spoolDir string, includeDirectUploads bool, progress func(string)) (snapshotInfo, error) {
 	conn, err := db.Acquire(ctx)
 	if err != nil {
 		return snapshotInfo{}, fmt.Errorf("acquire database connection: %w", err)
@@ -39,17 +50,68 @@ func dumpDatabase(ctx context.Context, db *pgxpool.Pool, writer *archiveWriter, 
 	defer tx.Rollback(ctx)
 
 	var info snapshotInfo
+	var joined bool
+	if err := tx.QueryRow(ctx, "SELECT to_regclass('public.tilecast_fork_compat_v1') IS NOT NULL").Scan(&joined); err != nil {
+		return snapshotInfo{}, err
+	}
+
 	if err := tx.QueryRow(ctx, `SELECT version_id FROM goose_db_version WHERE is_applied ORDER BY id DESC LIMIT 1`).Scan(&info.SchemaVersion); err != nil {
 		return snapshotInfo{}, fmt.Errorf("read schema version: %w", err)
 	}
 	if err := tx.QueryRow(ctx, `SELECT installation_id, organization_name FROM organization_settings WHERE singleton`).Scan(&info.InstallationID, &info.OrganizationName); err != nil {
 		return snapshotInfo{}, fmt.Errorf("read installation identity (has setup completed?): %w", err)
 	}
+	// Encrypted plugin secrets ride in the snapshot; the manifest names the
+	// KEKs they need so a restore can check for them first.
+	// A database older than the secret store has no secret tables. The CLI
+	// backs up such a database before it restores over it.
+	var hasSecrets bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('plugin_secrets') IS NOT NULL AND to_regclass('plugin_secret_deks') IS NOT NULL`).Scan(&hasSecrets); err != nil {
+		return snapshotInfo{}, fmt.Errorf("check for plugin secret tables: %w", err)
+	}
+	var locations []pluginsecrets.SecretLocation
+	if hasSecrets {
+		locations, err = pluginsecrets.Locations(ctx, tx)
+	}
+	if err != nil {
+		return snapshotInfo{}, fmt.Errorf("read plugin secret locations: %w", err)
+	}
+	if len(locations) > 0 {
+		info.PluginSecrets = &PluginSecretsManifest{Locations: locations}
+		seen := map[string]bool{}
+		for _, location := range locations {
+			if !seen[location.KEKID] {
+				seen[location.KEKID] = true
+				info.PluginSecrets.RequiredKEKIDs = append(info.PluginSecrets.RequiredKEKIDs, location.KEKID)
+			}
+		}
+		sort.Strings(info.PluginSecrets.RequiredKEKIDs)
+	}
 
 	tableNames, err := listBaseTables(ctx, tx)
 	if err != nil {
 		return snapshotInfo{}, err
 	}
+
+	var cols, guard string
+	var ledger []int64
+	var allApplied bool
+	if err := tx.QueryRow(ctx, schemaorigin.PhysicalColumns).Scan(&cols); err != nil {
+		return snapshotInfo{}, err
+	}
+	if err := tx.QueryRow(ctx, schemaorigin.ReleaseGuard).Scan(&guard); err != nil {
+		return snapshotInfo{}, err
+	}
+	if err := tx.QueryRow(ctx, "SELECT array_agg(version_id ORDER BY id),bool_and(is_applied) FROM public.goose_db_version").Scan(&ledger, &allApplied); err != nil {
+		return snapshotInfo{}, err
+	}
+	var markerOK bool
+	if joined {
+		if err := tx.QueryRow(ctx, "SELECT count(*)=1 AND bool_and(singleton AND adopted_at<=$1 AND (origin='upstream' AND adopted_at>=138 OR origin='fork' AND adopted_at BETWEEN 135 AND 138)) FROM public.tilecast_fork_compat_v1", info.SchemaVersion).Scan(&markerOK); err != nil {
+			return snapshotInfo{}, err
+		}
+	}
+	info.SchemaLineage, info.SchemaProof = database.SnapshotProvenance(info.SchemaVersion, tableNames, cols, guard, joined, markerOK, allApplied, ledger)
 
 	for _, table := range tableNames {
 		if progress != nil {
@@ -71,6 +133,18 @@ func dumpDatabase(ctx context.Context, db *pgxpool.Pool, writer *archiveWriter, 
 		return snapshotInfo{}, err
 	}
 	info.Sequences = sequences
+
+	info.MediaFiles, err = activeMediaFiles(ctx, tx)
+	if err != nil {
+		return snapshotInfo{}, err
+	}
+
+	if includeDirectUploads {
+		info.DirectUploads, err = directUploadArtifacts(ctx, tx)
+		if err != nil {
+			return snapshotInfo{}, err
+		}
+	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return snapshotInfo{}, fmt.Errorf("close snapshot transaction: %w", err)
@@ -109,7 +183,7 @@ func spoolTableDump(ctx context.Context, tx pgx.Tx, writer *archiveWriter, spool
 }
 
 func listBaseTables(ctx context.Context, tx pgx.Tx) ([]string, error) {
-	rows, err := tx.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'goose_db_version' ORDER BY tablename`)
+	rows, err := tx.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('goose_db_version','tilecast_fork_compat_v1') ORDER BY tablename`)
 	if err != nil {
 		return nil, fmt.Errorf("list tables: %w", err)
 	}

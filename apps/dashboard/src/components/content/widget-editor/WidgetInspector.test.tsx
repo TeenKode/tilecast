@@ -336,6 +336,27 @@ describe("Widget inspector", () => {
     expect(screen.getByText("Unsaved changes")).toBeTruthy();
   });
 
+  it("keeps both existing fork widget clocks to the second without a plugin hint", async () => {
+    await openSink("owner", {
+      saved: {
+        ...configuration,
+        at: "2026-12-01T12:00:45Z",
+        local: "2026-12-01T12:00:49",
+      },
+    });
+    const panel = await tab("Content");
+    const utcClock = panel.querySelector<HTMLInputElement>(
+      "#widget-field-at-time",
+    );
+    const localClock = panel.querySelector<HTMLInputElement>(
+      "#widget-field-local-time",
+    );
+    expect(utcClock).toHaveAttribute("step", "1");
+    expect(utcClock?.value).toMatch(/:45$/);
+    expect(localClock).toHaveAttribute("step", "1");
+    expect(localClock?.value).toBe("12:00:49");
+  });
+
   it("offers time zones with the organization's zone first", async () => {
     await openSink();
     const panel = await tab("Content");

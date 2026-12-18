@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 
@@ -96,6 +96,8 @@ export type ProofRecord = {
   sessionType:
     "presentation" | "content" | "layout_placement" | "playlist_item";
   terminalReason?: string;
+  /** The Player attempted the content but could not confirm it was shown. */
+  presentationEvidence?: "unverifiable";
   details: Record<string, unknown>;
 };
 
@@ -182,7 +184,12 @@ type CursorPagination = {
 
 export function useActivityCursor(resetKey: string): CursorPagination {
   const [history, setHistory] = useState<string[]>([""]);
-  useEffect(() => setHistory([""]), [resetKey]);
+  // A new filter set starts from the first page; adjusted while rendering.
+  const [historyKey, setHistoryKey] = useState(resetKey);
+  if (resetKey !== historyKey) {
+    setHistoryKey(resetKey);
+    setHistory([""]);
+  }
   return {
     cursor: history[history.length - 1] ?? "",
     canGoBack: history.length > 1,
@@ -299,6 +306,25 @@ export function ResultBadge({ value }: { value: string }) {
         ? "default"
         : "secondary";
   return <Badge variant={variant}>{humanize(value)}</Badge>;
+}
+
+/**
+ * Content the Player attempted but could not verify: a website frame that
+ * loaded, which is also what a refused or failed page looks like to it. It is
+ * not a failure, and it is not proof of display either.
+ */
+export function UnverifiedBadge({
+  record,
+}: {
+  record: Pick<ProofRecord, "presentationEvidence">;
+}) {
+  const { t } = useTranslation("activity");
+  if (record.presentationEvidence !== "unverifiable") return null;
+  return (
+    <Badge variant="outline" title={t("proof.unverifiedDescription")}>
+      {t("proof.unverified")}
+    </Badge>
+  );
 }
 
 export function Loading() {

@@ -25,6 +25,7 @@ struct PresentationSheet: View {
     @State private var last: NativePresentation
     @State private var showingDownloadNotice = false
     @Environment(\.openURL) private var openURL
+    @Environment(StudioHost.self) private var host
 
     init(coordinator: PresentationCoordinator, presentation: NativePresentation) {
         self.coordinator = coordinator
@@ -41,6 +42,10 @@ struct PresentationSheet: View {
 
 
     private var size: PresentationSize { presentation?.size ?? .full }
+
+    private var findPresented: Binding<Bool> {
+        host.page?.find.binding(for: .presentation(presentationID)) ?? .constant(false)
+    }
 
     /// Once Studio asks for the full height, the selection is the large
     /// detent in the same pass, so it is always one of the sheet's detents.
@@ -68,7 +73,12 @@ struct PresentationSheet: View {
             if let current = coordinator.presentation, current.id == presentationID { last = current }
         }
         .onChange(of: coordinator.pendingEvents, initial: true) { perform(coordinator.takeEvents()) }
+        // The coordinator holds a newer presentation until this sheet has
+        // gone away, so two sheets never show the one page.
+        .onAppear { coordinator.sheetDidAppear(presentationID: presentationID) }
+        .onDisappear { coordinator.sheetDidDisappear(presentationID: presentationID) }
         .nativeAlert(from: coordinator.alerts, for: .presentation)
+        .mediaIntake(host.mediaIntake, context: .presentation)
         .alert("Downloads Aren’t Available Yet", isPresented: $showingDownloadNotice) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -82,6 +92,8 @@ struct PresentationSheet: View {
                 WebView(page.webPage)
                     .webViewBackForwardNavigationGestures(.disabled)
                     .webViewLinkPreviews(.disabled)
+                    .findNavigator(isPresented: findPresented)
+                    .overlay(alignment: .topLeading) { MediaDropTargetOverlay(coordinator: host.mediaIntake, context: .presentation) }
                     .id(ObjectIdentifier(page))
                     .ignoresSafeArea(edges: .bottom)
                     .accessibilityHidden(coordinator.contentState != .ready)
@@ -115,26 +127,70 @@ struct PresentationSheet: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) { leadingControl }
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if coordinator.contentState == .ready {
+                FindOnPageButton().labelStyle(.iconOnly)
+            }
             if let header = presentation?.header, coordinator.contentState == .ready {
-                ForEach(header.actions) { action in
+                ForEach(header.actions.filter { $0.role == .secondary }) { action in
                     Button {
                         coordinator.perform(actionID: action.id)
                     } label: {
-                        ToolbarIcon(image: NavigationIcon.imageName(for: action.icon))
+                        if action.isBusy {
+                            ProgressView().accessibilityHidden(true)
+                        } else {
+                            ToolbarIcon(image: NavigationIcon.imageName(for: action.icon))
+                        }
                     }
+                    .disabled(action.isDisabled || action.isBusy)
                     .accessibilityLabel(Text(verbatim: action.label))
+                    .accessibilityValue(action.isBusy ? Text("Loading…") : Text(verbatim: ""))
                     .accessibilityIdentifier("presentation.action.\(action.id)")
                 }
                 if !header.menu.isEmpty { menu(header) }
             }
         }
+        // The confirming action of the step, as a text button in the
+        // system's confirmation position. Studio sends at most one.
+        ToolbarItem(placement: .confirmationAction) {
+            if let action = presentation?.header.actions.first(where: { $0.role == .primary }),
+               coordinator.contentState == .ready {
+                primaryButton(action)
+            }
+        }
+    }
+
+    @ViewBuilder private func primaryButton(_ action: PresentationHeader.Action) -> some View {
+        if action.isBusy {
+            ProgressView()
+                .accessibilityLabel(Text(verbatim: action.label))
+                .accessibilityValue(Text("Loading…"))
+                .accessibilityIdentifier("presentation.action.\(action.id)")
+        } else {
+            Button(role: .confirm) {
+                coordinator.perform(actionID: action.id)
+            } label: {
+                Text(verbatim: action.label)
+            }
+            .disabled(action.isDisabled)
+            .accessibilityIdentifier("presentation.action.\(action.id)")
+        }
     }
 
     /// Close, or back when Studio says the presentation has somewhere to go
-    /// back to. A failed presentation always offers close.
+    /// back to, or cancel for a workflow that may have changes. A failed
+    /// presentation always offers close.
     @ViewBuilder private var leadingControl: some View {
         let header = presentation?.header
-        if header?.navigation == .back, coordinator.contentState == .ready {
+        if header?.navigation == .cancel, coordinator.contentState == .ready {
+            // Never disabled: a workflow with changes confirms discarding
+            // them, so the user is never trapped in the sheet.
+            Button(role: .cancel) {
+                coordinator.cancel(presentationID: presentationID)
+            } label: {
+                Text(verbatim: header?.navigationLabel ?? String(localized: "Cancel"))
+            }
+            .accessibilityIdentifier("presentation.cancel")
+        } else if header?.navigation == .back, coordinator.contentState == .ready {
             Button {
                 coordinator.perform(actionID: PresentationHeader.backActionID)
             } label: {
@@ -146,6 +202,7 @@ struct PresentationSheet: View {
             Button(role: .close) { coordinator.dismiss(presentationID: presentationID) }
                 .accessibilityLabel(header?.navigationLabel.map { Text(verbatim: $0) } ?? Text("Close"))
                 .accessibilityIdentifier("presentation.close")
+                .disabled(presentation?.isDismissible == false && coordinator.contentState == .ready)
         }
     }
 
@@ -165,7 +222,7 @@ struct PresentationSheet: View {
                         Text(verbatim: item.label)
                     }
                 }
-                .disabled(item.isDisabled)
+                .disabled(item.isDisabled || item.isBusy)
             }
         } label: {
             ToolbarIcon(image: AppIcon.more)

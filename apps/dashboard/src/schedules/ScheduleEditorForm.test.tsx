@@ -446,6 +446,51 @@ describe("Timing", () => {
     });
   });
 
+  it("keeps an edited start in the second run of an hour the clocks repeat", async () => {
+    // Berlin repeats 02:00 to 03:00 on 25 October 2026; 01:15Z is the
+    // second 02:15, in CET.
+    const { api, user } = await open({
+      type: "one_time",
+      timezone: "Europe/Berlin",
+      oneTimeStart: "2026-10-25T01:15:00Z",
+      oneTimeEnd: "2026-10-25T02:15:00Z",
+      dailyStart: undefined,
+      dailyEnd: undefined,
+      daysOfWeek: undefined as never,
+    });
+    const start = screen.getByLabelText("Start time");
+    expect(start).toHaveValue("02:15");
+    fireEvent.change(start, { target: { value: "02:30" } });
+    await save(api, user);
+    // The second 02:30, not the first one 45 minutes before the old start.
+    expect(saveInput(api)).toMatchObject({
+      oneTimeStart: "2026-10-25T01:30:00.000Z",
+    });
+  });
+
+  it("puts a shortened end after a start in the second run of a repeated hour", async () => {
+    // 02:15 to 03:15 CET on Berlin's 25 October 2026, the default window at
+    // the second 02:05.
+    const { api, user } = await open({
+      type: "one_time",
+      timezone: "Europe/Berlin",
+      oneTimeStart: "2026-10-25T01:15:00Z",
+      oneTimeEnd: "2026-10-25T02:15:00Z",
+      dailyStart: undefined,
+      dailyEnd: undefined,
+      daysOfWeek: undefined as never,
+    });
+    fireEvent.change(screen.getByLabelText("End time"), {
+      target: { value: "02:45" },
+    });
+    await save(api, user);
+    // The second 02:45, 30 minutes after the start, not the first one before it.
+    expect(saveInput(api)).toMatchObject({
+      oneTimeStart: "2026-10-25T01:15:00Z",
+      oneTimeEnd: "2026-10-25T01:45:00.000Z",
+    });
+  });
+
   it("says when the timezone is the organization's default, and when it is not", async () => {
     const { user } = await open({ timezone: "America/New_York" });
     expect(screen.queryByText("Organization default")).not.toBeInTheDocument();
@@ -479,7 +524,9 @@ describe("Targets", () => {
     );
     await user.click(submitButton());
     expect(
-      await screen.findByText("Select at least one screen or group."),
+      await screen.findByText(
+        "Select at least one screen, group, or location.",
+      ),
     ).toBeInTheDocument();
     expect(api.updateSchedule).not.toHaveBeenCalled();
   });
@@ -506,7 +553,7 @@ describe("Targets", () => {
     await user.click(screen.getByRole("combobox", { name: "Add targets" }));
     await user.type(
       await screen.findByRole("combobox", {
-        name: "Search screens and Display Groups",
+        name: "Search screens, Display Groups, and locations",
       }),
       "Reading",
     );
@@ -526,6 +573,27 @@ describe("Targets", () => {
     ]);
   });
 
+  it("offers locations and saves one as a location target", async () => {
+    const { api, user } = await open();
+    await user.click(screen.getByRole("combobox", { name: "Add targets" }));
+    expect(await screen.findByText("Locations")).toBeInTheDocument();
+    const option = await screen.findByRole("option", { name: /Main Library/ });
+    expect(option).toHaveTextContent("Location · 3 screens");
+    await user.click(option);
+    await user.keyboard("{Escape}");
+    expect(
+      await screen.findByRole("button", { name: "Remove Main Library" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/A location schedule reaches every screen there/),
+    ).toBeInTheDocument();
+    await save(api, user);
+    expect(saveInput(api).targets).toEqual([
+      { type: "group", id: "g1" },
+      { type: "location", id: "loc-1" },
+    ]);
+  });
+
   it("explains that grouped screens share one schedule", async () => {
     await open();
     expect(
@@ -535,6 +603,27 @@ describe("Targets", () => {
     ).toBeInTheDocument();
     void lobby;
     void libraries;
+  });
+
+  it("removes location targets and hides locations for Display Control", async () => {
+    const { user } = await open({
+      targets: [
+        ...morning.targets,
+        { type: "location", id: "loc-1", name: "Main Library" },
+      ],
+    });
+    expect(
+      screen.getByRole("button", { name: "Remove Main Library" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /Display control/ }));
+    expect(
+      screen.queryByRole("button", { name: "Remove Main Library" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Add targets" }));
+    await screen.findByRole("option", { name: /Libraries/ });
+    expect(
+      screen.queryByRole("option", { name: /Main Library/ }),
+    ).not.toBeInTheDocument();
   });
 });
 

@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/tilecast/tilecast/apps/server/internal/coreevents"
 	"github.com/tilecast/tilecast/apps/server/internal/editorial"
 	"github.com/tilecast/tilecast/apps/server/internal/ids"
 	"github.com/tilecast/tilecast/apps/server/internal/manifestchanges"
@@ -476,9 +477,18 @@ func (s *Service) PublishSnapshotTx(ctx context.Context, tx pgx.Tx, id uuid.UUID
 	if err != nil {
 		return editorial.Published{}, err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE schedules SET deleted_at=now(),enabled=FALSE,updated_at=now() WHERE campaign_id=$1 AND deleted_at IS NULL`, id); err != nil {
+	rows, err := tx.Query(ctx, `UPDATE schedules SET deleted_at=now(),enabled=FALSE,updated_at=now() WHERE campaign_id=$1 AND deleted_at IS NULL RETURNING id`, id)
+	if err != nil {
 		return editorial.Published{}, err
 	}
+	replaced, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return editorial.Published{}, err
+	}
+	if err = s.scheduler.EmitChangesInTx(ctx, tx, replaced, coreevents.ScheduleDeleted); err != nil {
+		return editorial.Published{}, err
+	}
+	created := []uuid.UUID{}
 	for _, block := range snapshot.Blocks {
 		if block.ID == uuid.Nil {
 			block.ID = uuid.New()
@@ -499,6 +509,10 @@ func (s *Service) PublishSnapshotTx(ctx context.Context, tx pgx.Tx, id uuid.UUID
 				return editorial.Published{}, err
 			}
 		}
+		created = append(created, scheduleID)
+	}
+	if err = s.scheduler.EmitChangesInTx(ctx, tx, created, coreevents.ScheduleCreated); err != nil {
+		return editorial.Published{}, err
 	}
 	newScreens, err := campaignDestinationScreens(ctx, tx, snapshot.Destinations)
 	if err != nil {
@@ -590,6 +604,16 @@ func (s *Service) Preflight(ctx context.Context, id uuid.UUID) (Preflight, error
 			}
 		}
 	}
+	// Publishing replaces every schedule of the current release, so the draft
+	// must not be reported as overlapping them.
+	rows, err := tx.Query(ctx, `SELECT id FROM schedules WHERE campaign_id=$1 AND deleted_at IS NULL`, id)
+	if err != nil {
+		return Preflight{}, err
+	}
+	replaced, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return Preflight{}, err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return Preflight{}, err
 	}
@@ -616,7 +640,7 @@ func (s *Service) Preflight(ctx context.Context, id uuid.UUID) (Preflight, error
 				for _, destination := range snapshot.Destinations {
 					input.Targets = append(input.Targets, scheduling.Target{Type: destination.Type, ID: destination.ID})
 				}
-				preview, previewErr := s.scheduler.Preview(ctx, screen, now, &input)
+				preview, previewErr := s.scheduler.PreviewExcluding(ctx, screen, now, &input, replaced)
 				if previewErr != nil {
 					key := "preview:" + previewErr.Error()
 					if !seenConflicts[key] {
@@ -661,7 +685,15 @@ func (s *Service) Archive(ctx context.Context, id, userID uuid.UUID) error {
 	if _, err = tx.Exec(ctx, `UPDATE campaigns SET archived_at=now(),updated_by=$2,updated_at=now() WHERE id=$1`, id, userID); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE schedules SET enabled=FALSE,deleted_at=now(),updated_at=now() WHERE campaign_id=$1 AND deleted_at IS NULL`, id); err != nil {
+	rows, err := tx.Query(ctx, `UPDATE schedules SET enabled=FALSE,deleted_at=now(),updated_at=now() WHERE campaign_id=$1 AND deleted_at IS NULL RETURNING id`, id)
+	if err != nil {
+		return err
+	}
+	archived, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	if err = s.scheduler.EmitChangesInTx(ctx, tx, archived, coreevents.ScheduleDeleted); err != nil {
 		return err
 	}
 	changes, err := bumpScreens(ctx, tx, oldScreens, "campaign.archived")
@@ -840,7 +872,7 @@ func mustJSON(value any) []byte {
 }
 
 func campaignAffectedScreens(ctx context.Context, tx pgx.Tx, campaignID uuid.UUID) ([]uuid.UUID, error) {
-	return queryScreens(ctx, tx, `SELECT DISTINCT x.screen_id FROM (SELECT t.screen_id FROM schedules s JOIN schedule_targets t ON t.schedule_id=s.id WHERE s.campaign_id=$1 AND s.deleted_at IS NULL AND t.screen_id IS NOT NULL UNION SELECT m.screen_id FROM schedules s JOIN schedule_targets t ON t.schedule_id=s.id JOIN screen_group_memberships m ON m.screen_group_id=t.screen_group_id WHERE s.campaign_id=$1 AND s.deleted_at IS NULL)x`, campaignID)
+	return queryScreens(ctx, tx, `SELECT DISTINCT t.screen_id FROM schedules s JOIN schedule_target_screens t ON t.schedule_id=s.id WHERE s.campaign_id=$1 AND s.deleted_at IS NULL`, campaignID)
 }
 
 func campaignDestinationScreens(ctx context.Context, tx pgx.Tx, destinations []Destination) ([]uuid.UUID, error) {

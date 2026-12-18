@@ -25,6 +25,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { PanelLeftIcon } from "lucide-react";
+import { shouldHandleStudioShortcut } from "@/navigation/studioShortcuts";
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
@@ -58,6 +59,7 @@ function SidebarProvider({
   defaultOpen = true,
   open: openProp,
   onOpenChange: setOpenProp,
+  shortcutsEnabled = true,
   className,
   style,
   children,
@@ -66,8 +68,10 @@ function SidebarProvider({
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  shortcutsEnabled?: boolean;
 }) {
   const isMobile = useIsMobile();
+  const wrapperRef = React.useRef<HTMLDivElement>(null);
   const [openMobile, setOpenMobile] = React.useState(false);
 
   // This is the internal state of the sidebar.
@@ -77,6 +81,17 @@ function SidebarProvider({
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
       const openState = typeof value === "function" ? value(open) : value;
+      if (!openState) {
+        const wrapper = wrapperRef.current;
+        const sidebar = wrapper?.querySelector(
+          '[data-collapse-mode="offcanvas"] [data-slot="sidebar-container"]',
+        );
+        if (sidebar?.contains(document.activeElement)) {
+          wrapper
+            ?.querySelector<HTMLElement>('[data-slot="sidebar-trigger"]')
+            ?.focus({ preventScroll: true });
+        }
+      }
       if (setOpenProp) {
         setOpenProp(openState);
       } else {
@@ -96,11 +111,9 @@ function SidebarProvider({
 
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
+    if (!shortcutsEnabled) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
-        (event.metaKey || event.ctrlKey)
-      ) {
+      if (shouldHandleStudioShortcut(event, SIDEBAR_KEYBOARD_SHORTCUT)) {
         event.preventDefault();
         toggleSidebar();
       }
@@ -108,7 +121,7 @@ function SidebarProvider({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleSidebar]);
+  }, [toggleSidebar, shortcutsEnabled]);
 
   // We add a state so that we can do data-state="expanded" or "collapsed".
   // This makes it easier to style the sidebar with Tailwind classes.
@@ -143,6 +156,7 @@ function SidebarProvider({
           className,
         )}
         {...props}
+        ref={wrapperRef}
       >
         {children}
       </div>
@@ -190,7 +204,8 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
-          className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+          className="w-(--sidebar-width) gap-0 bg-sidebar p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-sidebar-foreground [&>[data-slot=sheet-close]]:top-[max(0.75rem,env(safe-area-inset-top))]"
+          showCloseButton
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
@@ -202,7 +217,9 @@ function Sidebar({
             <SheetTitle>{t("a11y.sidebarTitle")}</SheetTitle>
             <SheetDescription>{t("a11y.sidebarDescription")}</SheetDescription>
           </SheetHeader>
-          <div className="flex h-full w-full flex-col">{children}</div>
+          <div className="flex min-h-0 w-full flex-1 flex-col pt-10">
+            {children}
+          </div>
         </SheetContent>
       </Sheet>
     );
@@ -214,6 +231,7 @@ function Sidebar({
       dir={dir}
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
+      data-collapse-mode={collapsible}
       data-variant={variant}
       data-side={side}
       data-slot="sidebar"
@@ -234,7 +252,7 @@ function Sidebar({
         data-slot="sidebar-container"
         data-side={side}
         className={cn(
-          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[inset-inline-start,inset-inline-end,width] duration-(--tc-motion-standard) ease-(--tc-ease-standard) motion-reduce:transition-none data-[side=left]:start-0 data-[side=left]:group-data-[collapsible=offcanvas]:start-[calc(var(--sidebar-width)*-1)] data-[side=right]:end-0 data-[side=right]:group-data-[collapsible=offcanvas]:end-[calc(var(--sidebar-width)*-1)] md:flex",
+          "fixed inset-y-0 z-10 hidden h-dvh w-(--sidebar-width) transition-[inset-inline-start,inset-inline-end,width] duration-(--tc-motion-standard) ease-(--tc-ease-standard) motion-reduce:transition-none data-[side=left]:start-0 data-[side=left]:group-data-[collapsible=offcanvas]:start-[calc(var(--sidebar-width)*-1)] data-[side=right]:end-0 data-[side=right]:group-data-[collapsible=offcanvas]:end-[calc(var(--sidebar-width)*-1)] md:flex",
           // Adjust the padding for floating and inset variants.
           variant === "floating" || variant === "inset"
             ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
@@ -242,6 +260,7 @@ function Sidebar({
           className,
         )}
         {...props}
+        inert={state === "collapsed" && collapsible === "offcanvas"}
       >
         <div
           data-sidebar="sidebar"
@@ -260,19 +279,20 @@ function SidebarTrigger({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar();
+  const { toggleSidebar, open, openMobile, isMobile } = useSidebar();
   const { t } = useTranslation("common");
 
   return (
     <Button
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
+      aria-expanded={isMobile ? openMobile : open}
       variant="ghost"
       size="icon-sm"
       className={cn(className)}
       onClick={(event) => {
         onClick?.(event);
-        toggleSidebar();
+        if (!event.defaultPrevented) toggleSidebar();
       }}
       {...props}
     >
@@ -376,7 +396,7 @@ function SidebarContent({ className, ...props }: React.ComponentProps<"div">) {
       data-slot="sidebar-content"
       data-sidebar="content"
       className={cn(
-        "no-scrollbar flex min-h-0 flex-1 flex-col gap-0 overflow-auto group-data-[collapsible=icon]:overflow-hidden",
+        "no-scrollbar flex min-h-0 flex-1 flex-col gap-0 overflow-x-hidden overflow-y-auto",
         className,
       )}
       {...props}

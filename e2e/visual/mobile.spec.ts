@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ids, resetDemo } from "../support/demo";
 import { inspectFuturePlayback } from "../support/playback-plan";
-import { snapshot, snapshotRegion } from "./support";
+import { settle } from "../support/settle";
+import { loadLazyImages, snapshot, snapshotRegion } from "./support";
 import { openWidgetEditor } from "../support/widget-editor";
 
 const hallwaySplit = "de300006-0000-4000-8000-000000000001";
@@ -29,14 +30,25 @@ test("mobile playback explanation keeps evidence and instant controls inside the
   await page.goto(`/screens/${ids.cafeteriaEast}`);
   const { panel } = await inspectFuturePlayback(page);
   await expect(panel.getByText("Selection precedence")).toBeVisible();
-  await expect(
-    panel.getByRole("link", { name: "View Player-confirmed Activity" }),
-  ).toBeVisible();
+  const activityLink = panel.getByRole("link", {
+    name: "View Player-confirmed Activity",
+  });
+  await expect(activityLink).toBeVisible();
   await expectNoPageOverflow(page);
   const time = panel.getByLabel("Inspect an instant time");
   const timeBounds = await time.boundingBox();
   expect(timeBounds).not.toBeNull();
   expect(timeBounds!.width).toBeGreaterThanOrEqual(144);
+  // The instant picker and subsequent query can leave the drawer at different
+  // scroll offsets. Capture the bottom, where the controls and evidence link
+  // are both visible, rather than relying on focus-induced scrolling.
+  await settle(page);
+  const body = panel.locator(".overflow-y-auto");
+  await body.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(time).toBeInViewport();
+  await expect(activityLink).toBeInViewport();
   await snapshotRegion(page, panel, "screen-playback-explanation-mobile");
 });
 
@@ -220,4 +232,23 @@ test("mobile schedule editor stays inside the viewport and opens its outcome in 
   await expect(drawer.getByText(/wins on/)).toBeVisible();
   await expect(drawer.getByText("Checking…")).toBeHidden();
   await snapshot(page, "schedule-editor-mobile");
+});
+
+test("mobile Widget Explorer keeps the search, filter and pictures inside the viewport", async ({
+  page,
+}) => {
+  await page.goto("/widgets/new");
+  await expect(
+    page.getByRole("link", { name: "Clock", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("searchbox", { name: "Search Widgets" }),
+  ).toBeVisible();
+  // The category rail gives way to a select beside the search field.
+  await expect(
+    page.getByRole("combobox", { name: "Widget categories" }),
+  ).toBeVisible();
+  await expectNoPageOverflow(page);
+  await loadLazyImages(page);
+  await snapshot(page, "widget-explorer-mobile");
 });

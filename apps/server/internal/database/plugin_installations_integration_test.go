@@ -27,7 +27,7 @@ func TestPluginInstallationBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	provider, err := migrationProvider(db)
+	provider, err := migrationProviderFor(db, ArchiveUpstream, false)
 	if err != nil {
 		t.Fatal(err)
 	}

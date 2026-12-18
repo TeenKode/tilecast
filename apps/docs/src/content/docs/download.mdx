@@ -1,0 +1,91 @@
+---
+title: Download Tilecast
+description: Choose a Tilecast Server installation method, download the Android TV, Linux or Windows Player, or get Tilecast for iPhone and iPad.
+template: splash
+editUrl: false
+lastUpdated: false
+prev: false
+next: false
+tableOfContents: false
+---
+
+import {
+  Card,
+  CardGrid,
+  LinkButton,
+  Tabs,
+  TabItem,
+} from "@astrojs/starlight/components";
+import ProductFooter from "../../components/ProductFooter.astro";
+import ReleaseDownloads from "../../components/ReleaseDownloads.astro";
+import ManagedDownloads from "../../components/ManagedDownloads.astro";
+import downloads from "../../downloads.json";
+
+Install Tilecast Server once, then install a Player on each display. [Find your setup](../setup/) to choose a host and network configuration, or [follow the first display guide](../getting-started/) to check playback.
+
+## Tilecast Server
+
+<Card title="Tilecast Managed" icon="setting">
+  A system service that installs, updates, and backs up Tilecast Server on a
+  dedicated Debian or Ubuntu computer.
+
+<ManagedDownloads release={downloads.managed} />
+
+[Tilecast Managed guide](../administration/managed/)
+
+</Card>
+
+<Card title="Tilecast Container" icon="seti:docker">
+  Run the Server and Studio on your own computer. The Compose configuration
+  includes PostgreSQL and uses the published Server image.
+
+<LinkButton href="../installation/" icon="right-arrow">
+  Install Tilecast Container
+</LinkButton>
+
+[Download the Container installer](/install-container.sh) · [Container images](https://github.com/gbyo?tab=packages)
+
+</Card>
+
+## Tilecast Player
+
+<Tabs>
+  <TabItem label="Stable">
+    Use Stable releases for normal installations.
+
+    <ReleaseDownloads release={downloads.stable} />
+
+  </TabItem>
+  <TabItem label="Beta">
+    Use Beta releases only for testing.
+
+    {downloads.beta ? <ReleaseDownloads release={downloads.beta} /> : <p>There is no published Beta newer than this Stable release. Check <a href="https://github.com/gbyo/tilecast/releases">all releases</a> for the latest release information.</p>}
+
+  </TabItem>
+</Tabs>
+
+## iPhone and iPad
+
+<Card title="Tilecast for iOS">
+  Manage your existing installation from iOS 26 or iPadOS 26 or later. This
+  app is a Studio companion, not a signage Player.
+
+<LinkButton
+  href="https://apps.apple.com/us/app/tilecast/id6817553078"
+  icon="external"
+>
+  View on the App Store
+</LinkButton>
+
+[About the iOS app](../studio/ios-app/)
+
+</Card>
+
+## Other installation options
+
+- [Migrate a retired Linux Player](../edge/migrate/) if you already have one installed.
+- [Changelog](/changelog/) for features, fixes and upgrade notes.
+- [All releases and previous versions](https://github.com/gbyo/tilecast/releases) for version-specific downloads and release notes.
+- [Release channels and updates](../reference/releases/) for version selection, compatibility and verification.
+
+<ProductFooter />

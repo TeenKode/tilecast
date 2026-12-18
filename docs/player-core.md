@@ -1,9 +1,9 @@
 # Native Player Core
 
-**Status:** Accepted extraction contract. Stages 1 through 9 and stage 11 are
-implemented and qualified. Stage 10 is implemented but has selected CI failures.
-Stage 12 hardening and the readiness review are in progress.
-Edge keeps its current behavior throughout the extraction.
+**Status:** current native Player ownership contract. Edge, Android, and
+Windows compose the shared native crates today. Historical extraction and
+qualification evidence is retained in
+[`records/player-core-readiness.md`](records/player-core-readiness.md).
 
 This document defines ownership for native Player work. It supplements
 [`tilecast-edge.md`](tilecast-edge.md), which defines Linux process, privilege,
@@ -44,19 +44,20 @@ Use this distinction when reviewing a change:
 | Edge installation and updates                            | `apps/edge`                           | Legacy import, signed release verification, privileged installer, probation and rollback guards                                                                                            |
 
 Core must not decide behavior from a platform or renderer name.
-Optional unsupported capabilities must remain truthful.
+Report unsupported optional capabilities as unsupported.
 Some platform-owned operations use Server endpoints. Server communication alone
 does not make behavior a Core responsibility.
 
 ## Shared Rust crates
 
-The target has five shared crates:
+The shared native crates include:
 
 ```text
 crates/player-types       no I/O
 crates/player-state       -> player-types
 crates/player-cas         -> player-types, player-state
-crates/player-client      -> player-types
+crates/player-release     -> (no Tilecast dependencies; release versions and signatures)
+crates/player-client      -> player-types, player-release
 crates/player-core        -> player-types, player-state, player-cas, player-client
 
 apps/edge                 -> shared Player crates
@@ -89,7 +90,7 @@ Preserve every shipped SQLite migration byte for byte. Preserve WAL,
 refusal, integrity checks after unclean shutdown, and refusal to recreate a
 failed database. Use a local filesystem that supports SQLite WAL semantics.
 
-Shared physical schema compatibility does not imply shared behavioral ownership.
+A shared database schema does not change repository ownership.
 Historical update, legacy import, and Presentation Network repositories remain
 platform-owned. Core must not use them. Clearly identify these repositories
 when state moves. New platform state may use the same database when atomicity,
@@ -101,15 +102,36 @@ shared Player crate. Edge retains temporary repository reexports for its callers
 
 CAS trusts bytes only after size and SHA-256 verification. Preserve immutable
 objects, partial downloads, resume, pins, eviction, limits, corruption detection,
-and crash reconciliation. Define `SpaceProbe::available_bytes(path)` in CAS.
+and crash reconciliation. Before Core downloads required media and Widget
+bundles, it rejects different sizes for the same digest. Claims with the same
+digest and size share one download.
+
+Define `SpaceProbe::available_bytes(path)` in CAS.
 Edge supplies statvfs. Audit secure object opening on each host. A portable
 adapter must preserve link and regular-file checks.
 The shared CAS is implemented in `crates/player-cas`. Linux free-space providers
 live in `edge-cas::space` and call `edge-platform::disk::available_bytes`.
-The shared crate has no Edge dependency. Its secure Unix opening uses the same
-no-follow, nonblocking flags and opened-file checks on Linux and macOS, and its
-Windows opening rejects reparse points and non-regular files. Privileged
+The shared crate has no Edge dependency. It owns the one Unix opener,
+`player_cas::UnixSecureOpener`, which only Unix builds compile. Edge, Android,
+and macOS use it. Do not write another Unix opener in a host. It uses no-follow,
+nonblocking flags and opened-file checks. The Windows host supplies its own
+opener, which rejects reparse points and non-regular files. Privileged
 Edge helpers do not depend on CAS, state, the server client, or Core.
+
+The store checks that a verified object still exists before it returns an
+object or skips a download. A missing file invalidates its object row, so a
+later fetch can repair it without a restart. Capacity checks count the actual
+size of idle partial files and the full expected size of open writers. Under
+cache or free-space pressure, the store removes idle, unprotected partials
+before it evicts verified objects. A cache-clear command also removes idle
+partials. Active writers, durable pins and preparation leases protect their
+content from eviction.
+
+Manifest preparation holds a process-local lease for the complete required
+download set. The lease releases on cancellation or failure. On success,
+Core commits the pending manifest and its durable pins in one transaction
+while the lease is still held. Pin cleanup reads the current durable stages
+and target in the same database operation as the cleanup.
 
 ## Server identity and credentials
 
@@ -130,18 +152,18 @@ storage ports; the HTTP client never calls them. Edge implements atomic,
 owner-only file writes. Authenticated downloads require a validated
 `PlayerDownloadPath`. Core supplies the CAS origin adapter.
 
-Stage 9 passed all selected qualification at `f19a6b88`. Core owns pairing eligibility, persistent Player
-identity creation, session creation, enrollment retry and storage order,
-session renewal, reset suppression, and polling cadence.
+Core owns pairing eligibility, persistent Player identity creation, session
+creation, enrollment retry and storage order, session renewal, reset
+suppression, and polling cadence.
 Edge supplies device metadata and private credential and session stores.
 Edge still constructs pairing surfaces and supplies wake and shutdown signals.
 Core also owns phone setup sessions (`docs/phone-setup.md`): the relay wait,
 the 30-minute session limit, and the identity check before pairing starts.
 Each host draws the session state and supplies the relay address.
-The shared macOS and Linux gates and all selected Edge jobs passed.
-Core now owns binding-scoped offline manifest reads, stale pending retirement,
+Core owns binding-scoped offline manifest reads, stale pending retirement,
 active-hours and disabled gates, pending grace and trial deadlines, evidence
-requirements for promotion, and verified pin lifetime. Core tests check that
+requirements for promotion, and verified pin lifetime. A future persisted pending
+timestamp after a backward clock correction expires the grace. Core tests check that
 acceptance alone cannot promote a manifest, a changed target cannot become
 active, and a changed binding resets trial state. Core drives offline activation
 ordering and wake timers. Hosts project Runtime documents and supply opaque
@@ -164,9 +186,12 @@ the binding and the pending digest.
 1. Core records the trial as running before the host shows the manifest.
 2. Core promotes the manifest only when the current renderer accepted exactly
    that activation and reported content evidence for it.
-3. Only two facts fail a trial: the renderer refused the whole activation, or
-   no accepted content evidence arrived in 30 seconds. A host also fails a
-   trial when it cannot issue the activation.
+3. A trial fails if the renderer refuses the whole activation, no accepted
+   content evidence arrives in 30 seconds of monotonic elapsed time (independent
+   of wall-clock corrections), or promotion fails at the trial
+   deadline (reason `promotion_failed`). A host also fails a trial when it
+   cannot issue the activation. A pending manifest with unavailable content
+   or unsupported requirements does not block the committed presentation.
 4. An item failure does not fail a trial. The Runtime isolates the failed item
    and continues to the next item, which can supply the evidence. Hosts send
    item failures to `RendererCoordinator::item_failed`, never to `rejected`.
@@ -190,7 +215,7 @@ Every native host reports the manifest stages through
 `pendingManifestVersion`. The heartbeat reports
 `lastSynchronizationError: activation_trial_failed:<reason>` instead, unless a
 preparation error for a newer target applies. The reasons are
-`renderer_refused`, `no_content_evidence`, `activation_rejected`, and
+`renderer_refused`, `no_content_evidence`, `activation_rejected`, `promotion_failed`, and
 `trial_interrupted`.
 
 The manifest digest identifies the Server's answer. The version is a label.
@@ -264,7 +289,11 @@ preparation-worker supervision, verified content preparation, repair, pin identi
 and target-bound pending storage. Core tests use SQLite and CAS to check repair
 and replacement during a fetch.
 Core worker tests cover replacement and shutdown cancellation, deterministic
-rejection, transient retries, and cached-content repair.
+rejection, transient retries, and cached-content repair. A separate, bounded
+repair worker verifies the binding's active manifest even when a newer target
+is rejected, backlogged, or downloading. It fetches verified bytes and refreshes
+only active pins, rechecking the active digest before writing; target status,
+pending, and activation facts are unchanged.
 Core tests cover identity order, saved claims, storage failure, session
 retirement, polling outcomes, reset suppression, and the enrollment retry budget.
 The four existing Edge pairing integration tests pass after orchestration moves.
@@ -279,6 +308,10 @@ Later qualification passed at `f19a6b88`, including that playback test.
 
 `crates/player-core` implements native schedule selection, command idempotency,
 and Activity session semantics. Its implementation modules are private.
+Selection skips a schedule that Core cannot interpret, such as an unknown time
+zone, an unparseable time, or an unknown type. The other schedules, a Quick
+Present, and a takeover still resolve. Manifest activation still refuses a
+manifest that has such a schedule, so it never replaces the active manifest.
 `PlayerCore::new(Dependencies)` receives durable state and a host clock.
 Hosts supply fixed command handlers. `PlayerCore::run_commands` drives command delivery.
 Edge supplies its migration hold outside Core.
@@ -327,8 +360,6 @@ The Edge port owns its renderer endpoint and caches grants for that session.
 It prepares and activates grants and drains prior generations with its own clock.
 The activation coordinator does not assemble media capabilities.
 Core checks packaged and connected profiles before activation.
-Stage 8 requires green selected qualification jobs for the current commit.
-PR #1224 records qualification for the renderer extraction.
 
 Keep command delivery in Core: fetch, validate, persist idempotency, acknowledge,
 commit executing, invoke a typed handler, persist the result, report, and retry
@@ -359,17 +390,33 @@ section must not require Core to implement its field behavior.
 Preserve revision acceptance, binding, and previous valid configuration.
 Do not duplicate presentation-default calculations in Core.
 
+The configuration revision orders concurrent answers. It does not rank the
+Server's answer against the document in force. Core accepts the answer to a
+configuration fetch at a lower or equal revision when it differs from the
+document the fetch was made against. A Server that restores its database from
+a backup reports lower revisions, and the Player must converge to that answer
+without another Server change. A document that equals the one in force, apart
+from `generatedAt`, is a resend and changes nothing. If another reconciliation
+accepted a document while the fetch was in flight, the answer needs a strictly
+greater revision than that document. An answer that completes out of order
+cannot replace a newer one.
+
 ## Playback health
 
 Core decides whether the content on screen is doing what that content owes.
 A connected renderer, an answering renderer, and healthy playback are three
-different facts. Only the last one is playback health. The reference for the
+different facts. Only the last one is playback health. A connected renderer that
+never declares readiness is restarted after a 90-second startup budget,
+independently of the playback recovery ladder. The reference for the
 semantics is `apps/player-linux/src/core/render-progress.ts`.
 
 The recovery supervisor does not reset on every accepted evidence event. Core
 resets it when an event is a sign of life and the current item is not overdue
 on evidence it owes. Absence of new pixels is not absence of healthy playback.
-Generic renderer liveness must not hide evidence that is still owed.
+Generic renderer liveness must not hide evidence that is still owed. Item starts
+and transitions do not reset the no-render budget; repeated failures must
+recover even while the playlist advances. An explicit empty Widget skip may
+sustain health without proving activation.
 
 | Content           | Owes                                     | May stay unchanged            |
 | ----------------- | ---------------------------------------- | ----------------------------- |
@@ -382,8 +429,8 @@ Generic renderer liveness must not hide evidence that is still owed.
 
 The Runtime declares the zones of a Layout. It reports `layout_zone_declared`
 for a zone that owes one first render and `layout_zone_rotating` for a zone
-that also owes continuing renders. It reports them when the Layout becomes
-visible, with the zone identifier. A declaration is not progress. Only the
+that also owes continuing renders. It reports them during preparation, before
+reporting the Layout shown, with the zone identifier. A declaration is not progress. Only the
 Runtime knows which placements it mounted, so Core and the host never derive
 zones from the manifest. A host that does not forward declarations gets a
 Layout judged on its first render only. That is weaker detection, never a
@@ -457,7 +504,7 @@ Keep two renderer profiles:
 - `ConnectedRendererProfile`: support advertised by the current session.
 
 Preparation checks the packaged profile. Activation also checks the connected
-profile. Component version skew produces a truthful incompatibility or error.
+profile. Component version skew produces an incompatibility or error.
 Do not assume these profiles match. Presentation schema, host features,
 declarative capabilities, Widget capabilities, remote web, and synchronization
 remain distinct contracts.
@@ -577,9 +624,9 @@ once, the same as a session that the host requests.
 
 Independent Players share fixtures at the rule's natural
 owner. `packages/player-contracts` contains only ownerless cross-player fixtures.
-The experimental Browser Player in `apps/player-web` uses Player Runtime and
+The Browser Player in `apps/player-web` uses Player Runtime and
 shared presentation contracts without native appliance Core; see
-[Browser Player](browser-player.md) for its separately qualified host model.
+[Browser Player](browser-player.md) for its separate host model.
 Other browser-based platforms may reuse that family after qualification.
 This project does not currently build a Tizen or webOS Player.
 The Windows Player (`apps/player-windows`) is the second native host: it
@@ -596,11 +643,12 @@ no shared Player crate depends on it, and it calls no OS API. Each platform
 supplies narrow seams (`webview_host::host`) for identity, device facts, the
 renderer, capture, updates, sealing, free space, and secure opening.
 
-At completion, a new native host needs platform composition, a renderer host,
-capability providers, lifecycle, distribution, and secure media delivery.
-It must not need another implementation of pairing, reconciliation, manifests,
-offline selection, idempotency, Activity, recovery, or content verification.
-The readiness review is [`player-core-readiness.md`](player-core-readiness.md).
+A new native host needs platform composition, a renderer host, capability
+providers, lifecycle, distribution, and secure media delivery. It must not need
+another implementation of pairing, reconciliation, manifests, offline
+selection, idempotency, Activity, recovery, or content verification. A new
+platform proposal records its own platform gaps rather than reopening the Core
+extraction ledger.
 The macOS platform contract and its remaining work are in
 [`tilecast-macos.md`](tilecast-macos.md).
 
@@ -608,18 +656,22 @@ The macOS platform contract and its remaining work are in
 
 The baseline remains in the existing Edge tests:
 
-| Guarantee                                                            | Evidence                                                                                   |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Edge IPC representation                                              | `edge-protocol/tests/fixtures.rs` and C IPC fixtures                                       |
-| Shipped migration bytes and durability                               | `crates/player-state/tests/state.rs` and `migration_baseline.rs`                           |
-| CAS corruption, pins, resume, crash reconciliation                   | `crates/player-cas` tests                                                                  |
-| Pairing and identity before credentials                              | `tilecastd/tests/pairing.rs` and `edge-server` tests                                       |
-| Offline playback, superseded preparation, renderer recovery, capture | `tilecastd/tests/playback.rs`, `daemon.rs`, `media_channel.rs`                             |
-| Command redelivery and restart                                       | `player-core/tests/commands.rs`, `tilecastd/tests/commands.rs`, and `playback.rs`          |
-| Native schedule selection                                            | `player-core/tests/schedule_contract.rs` and shared schedule fixtures                      |
-| Activity outage and restart parity                                   | Core and Edge `tests/activity_parity.rs` and Activity parity fixtures                      |
-| Update and migration power-loss behavior                             | `tilecast-edge-update`, `tilecast-edge-migrate`, `tilecastd/tests/updates.rs`, systemd E2E |
+| Guarantee                                                            | Evidence                                                                                        |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Edge IPC representation                                              | `edge-protocol/tests/fixtures.rs` and C IPC fixtures                                            |
+| Shipped migration bytes and durability                               | `crates/player-state/tests/state.rs` and `migration_baseline.rs`                                |
+| CAS corruption, pins, resume, crash reconciliation                   | `crates/player-cas` tests                                                                       |
+| Pairing and identity before credentials                              | `tilecastd/tests/pairing.rs` and `edge-server` tests                                            |
+| Offline playback, superseded preparation, renderer recovery, capture | `tilecastd/tests/playback.rs`, `daemon.rs`, `media_channel.rs`                                  |
+| Command redelivery and restart                                       | `player-core/tests/commands.rs`, `tilecastd/tests/commands.rs`, and `playback.rs`               |
+| Native schedule selection                                            | `player-core/tests/schedule_contract.rs` and shared schedule fixtures                           |
+| Native manifest compatibility                                        | `player-core/tests/manifest_compatibility.rs` and the host conformance corpus                   |
+| Native activation requirements and advertised support                | `player-core` unit tests for `presentation_requirements` and `ConnectedRendererProfile::within` |
+| Activity outage and restart parity                                   | Core and Edge `tests/activity_parity.rs` and Activity parity fixtures                           |
+| Update and migration power-loss behavior                             | `tilecast-edge-update`, `tilecast-edge-migrate`, `tilecastd/tests/updates.rs`, systemd E2E      |
 
 The existing implementation ledger is [`tilecast-edge-next.md`](tilecast-edge-next.md).
+The [native projection ownership map](records/native-projection-ownership.md)
+lists the host copies of projection rules and their owners.
 These tests must keep exercising the implementation after it moves.
 Architecture documentation does not establish physical hardware qualification.

@@ -93,6 +93,10 @@ function renderPresentation(
           <MemoryRouter initialEntries={[initialPath]}>
             <Routes>
               <Route
+                path="/__native/modal/add-screen"
+                element={<PairScreenPresentation guided />}
+              />
+              <Route
                 path="/__native/modal/pair-screen"
                 element={<PairScreenPresentation />}
               />
@@ -116,6 +120,9 @@ function testPresentation(overrides: Partial<NativePresentation> = {}) {
     navigate: vi.fn(),
     onAction: () => () => {},
     requestFullSize: vi.fn(),
+    input: null,
+    resultType: null,
+    complete: vi.fn(() => Promise.resolve(false)),
     ...overrides,
   };
 }
@@ -139,6 +146,30 @@ describe("PairScreenPresentation", () => {
     );
   });
 
+  it("guides a new screen in native chrome and keeps the pairing shortcut", async () => {
+    const user = userEvent.setup();
+    const presentation = testPresentation();
+    renderPresentation(presentation, "/__native/modal/add-screen");
+
+    expect(
+      screen.getByRole("heading", { name: "Choose your player device" }),
+    ).toBeInTheDocument();
+    expect(presentation.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        size: "full",
+        header: expect.objectContaining({ title: "Add screen" }) as {
+          title: string;
+        },
+      }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "I have a pairing code" }),
+    );
+    expect(
+      screen.getByRole("textbox", { name: "Pairing code" }),
+    ).toBeInTheDocument();
+  });
+
   it("opens a paired screen through the presentation and closes on done", async () => {
     const user = userEvent.setup();
     const presentation = testPresentation();
@@ -154,7 +185,7 @@ describe("PairScreenPresentation", () => {
     await user.click(screen.getByRole("button", { name: "Find player" }));
     await screen.findByRole("heading", { name: "Review this player" });
     await user.click(screen.getByRole("button", { name: "Approve and pair" }));
-    await screen.findByRole("heading", { name: "“Lobby Display” paired" });
+    await screen.findByRole("heading", { name: "“Lobby Display” approved" });
 
     await user.click(screen.getByRole("button", { name: "Open screen" }));
     expect(presentation.navigate).toHaveBeenCalledWith("/screens/screen-9");

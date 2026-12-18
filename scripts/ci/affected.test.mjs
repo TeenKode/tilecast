@@ -13,18 +13,37 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  affected,
-  areas,
-  changedPaths,
-  linuxReleaseContractRequired,
-} from "./affected.mjs";
+import { affected, areas, changedPaths } from "./affected.mjs";
 
 const selected = (paths) =>
   Object.entries(affected(paths))
     .filter(([, value]) => value)
     .map(([key]) => key)
     .sort();
+test("the shared catalog packages and public catalog data select their consumers", () => {
+  for (const path of [
+    "packages/ui/src/button.tsx",
+    "packages/ui/theme.css",
+    "packages/catalog/src/plugin-card.tsx",
+  ]) {
+    const result = affected([path]);
+    assert.equal(result.dashboard, true, path);
+    assert.equal(result.docs, true, path);
+    assert.equal(result.android, false, path);
+    assert.equal(result.edge_rust, false, path);
+  }
+  for (const path of [
+    "marketplace/catalog.json",
+    "plugins/forms/tilecast.store.json",
+    "plugins/forms/store/icon.webp",
+    "plugins/forms/tilecast.plugin.json",
+    "widgets/clock/gallery/preview.webp",
+    "apps/server/internal/contentdefs/definitions/website.json",
+    "apps/dashboard/src/locales/en/plugins.json",
+  ])
+    assert.equal(affected([path]).docs, true, path);
+});
+
 test("root Rust inputs and shared crates select portable and Edge validation", () => {
   for (const path of [
     "Cargo.toml",
@@ -100,6 +119,7 @@ test("Studio selects the real stack without Edge or Android", () => {
     "container",
     "dashboard",
     "e2e",
+    "supervisor",
   ]);
 });
 test("iOS host selects only its own validation", () => {
@@ -148,6 +168,51 @@ test("the native bridge contract selects Studio and the iOS host", () => {
 });
 test("CLI and MCP select their module without a server image", () => {
   assert.deepEqual(selected(["apps/cli/internal/cli/mcp.go"]), ["cli"]);
+  assert.deepEqual(selected(["apps/supervisor/internal/api/server.go"]), [
+    "supervisor",
+  ]);
+  assert.deepEqual(selected(["deploy/managed/install.sh"]), ["supervisor"]);
+  const inventoryFixture =
+    "scripts/release/testdata/managed/channels/beta.json";
+  assert.ok(selected([inventoryFixture]).includes("supervisor"));
+});
+test("Server image inputs select Supervisor integration", () => {
+  for (const path of [
+    "apps/server/internal/config/config.go",
+    "deploy/docker/Dockerfile",
+  ]) {
+    const result = affected([path]);
+    assert.equal(result.container, true, path);
+    assert.equal(result.supervisor, true, path);
+  }
+});
+test("Browser Player production inputs select the Server image lanes", () => {
+  for (const path of [
+    "apps/player-web/src/main.ts",
+    "packages/player-runtime/src/index.ts",
+    "packages/player-activity/src/index.ts",
+    "packages/player-active-hours/src/index.ts",
+    "packages/companion-protocol/src/index.ts",
+  ]) {
+    const result = affected([path]);
+    assert.equal(result.container, true, path);
+    assert.equal(result.supervisor, true, path);
+  }
+  for (const path of [
+    "apps/player-web/src/main.test.ts",
+    "packages/player-runtime/src/foo.test.tsx",
+  ])
+    assert.equal(affected([path]).container, false, path);
+});
+test("the Studio accessibility suite selects the Dashboard checks", () => {
+  assert.ok(
+    selected(["e2e/accessibility/managed.spec.ts"]).includes("dashboard"),
+  );
+});
+
+test("app-platform definitions select the CI contract tests", () => {
+  assert.deepEqual(selected(["deploy/catalog/release.json"]), ["ci"]);
+  assert.ok(selected(["deploy/docker/compose.yml"]).includes("ci"));
 });
 test("installer runs Rust and migration without Studio", () => {
   assert.deepEqual(selected(["apps/edge/packaging/tilecastd.service"]), [
@@ -155,14 +220,16 @@ test("installer runs Rust and migration without Studio", () => {
     "edge_rust",
   ]);
 });
-test("runtime semantics select both renderers but no migration", () => {
+test("runtime selects native renderers, not migration", () => {
   assert.deepEqual(selected(["packages/player-runtime/src/widgets/host.ts"]), [
     "browser_player",
+    "container",
+    "e2e",
     "edge_conformance",
     "edge_runtime",
     "edge_wpe",
-    "linux",
     "runtime",
+    "supervisor",
     "windows",
   ]);
 });
@@ -174,6 +241,20 @@ test("the Windows host selects only Windows validation", () => {
   ])
     assert.deepEqual(selected([path]), ["windows"], path);
   assert.equal(affected(["apps/player-windows/src/main.rs"]).edge_rust, false);
+});
+test("shared Edge CI images select all container consumers", () => {
+  for (const path of [
+    "apps/edge/renderer-wpe/ci/Dockerfile",
+    "apps/edge/renderer-wpe/ci/Dockerfile.edge",
+  ]) {
+    assert.deepEqual(selected([path]), [
+      "edge_activity",
+      "edge_conformance",
+      "edge_migration",
+      "edge_server",
+      "edge_wpe",
+    ]);
+  }
 });
 test("the shared WebView host selects the Windows lane and the shared Rust matrix", () => {
   const result = affected(["crates/webview-host/src/link.rs"]);
@@ -192,8 +273,8 @@ test("the Presentation Model selects Studio and production runtime consumers", (
       "edge_conformance",
       "edge_runtime",
       "edge_wpe",
-      "linux",
       "runtime",
+      "supervisor",
       "windows",
     ],
   );
@@ -205,8 +286,8 @@ test("the Presentation Model selects Studio and production runtime consumers", (
     "edge_conformance",
     "edge_runtime",
     "edge_wpe",
-    "linux",
     "runtime",
+    "supervisor",
     "windows",
   ]);
 });
@@ -230,6 +311,7 @@ test("plugin surfaces follow their consumers", () => {
     "dashboard",
     "e2e",
     "plugins",
+    "supervisor",
   ]);
   assert.equal(
     affected(["plugins/weather/runtime/render.ts"]).edge_conformance,
@@ -308,6 +390,23 @@ test("the native registry and the event fixture reach their consumers", () => {
   ]);
   for (const area of ["player_core", "plugins", "runtime", "windows"])
     assert.equal(events[area], true, area);
+});
+test("the support snapshot reaches every native host and the matrix", () => {
+  for (const path of [
+    "packages/player-contracts/fixtures/packaged-renderer-profiles.json",
+    "scripts/generate-player-support-matrix.mjs",
+  ]) {
+    const result = affected([path]);
+    for (const area of [
+      "player_core",
+      "edge_rust",
+      "windows",
+      "android",
+      "docs",
+      "ci",
+    ])
+      assert.equal(result[area], true, `${path}: ${area}`);
+  }
 });
 test("the shared ABI constant and WPE bridge select the Runtime lane", () => {
   for (const path of [
@@ -392,7 +491,11 @@ test("ordinary server business logic and dashboard HTTP do not select players", 
     "apps/server/internal/auth/passwords.go",
     "apps/server/internal/scheduling/service.go",
   ])
-    assert.deepEqual(selected([path]), ["container", "e2e", "server"], path);
+    assert.deepEqual(
+      selected([path]),
+      ["container", "e2e", "server", "supervisor"],
+      path,
+    );
 });
 test("device APIs and manifest/config producers select player consumers", () => {
   for (const path of [
@@ -414,7 +517,6 @@ test("device APIs and manifest/config producers select player consumers", () => 
       "server",
       "android",
       "runtime",
-      "linux",
       "edge_rust",
       "edge_server",
       "edge_conformance",
@@ -440,7 +542,7 @@ test("every HTTP Player handler has a player consumer mapping", () => {
     assert.equal(affected([`${directory}/${file}`]).edge_server, true, file);
   }
 });
-test("activity ingestion, derivation and shared evidence select parity", () => {
+test("activity ingestion and shared evidence select Edge proof of play", () => {
   for (const path of [
     "apps/server/internal/httpapi/activity_ingest.go",
     "apps/server/internal/httpapi/activity_proof.go",
@@ -472,6 +574,16 @@ test("the release version corpus selects every implementation of the ordering", 
   assert.equal(importer.server, true);
   assert.equal(importer.ci, true);
 });
+test("release signature fixtures and trust policy select both verifiers", () => {
+  for (const path of [
+    "packages/player-contracts/fixtures/release-ml-dsa-65.json",
+    "apps/server/internal/releasesignature/player-release-policy.txt",
+  ]) {
+    const result = affected([path]);
+    for (const area of ["server", "player_core", "edge_rust", "windows", "ci"])
+      assert.equal(result[area], true, `${path}: ${area}`);
+  }
+});
 test("player contract sources select every native consumer and their drift gate", () => {
   for (const path of [
     "packages/manifest-schema/presentation-capabilities.json",
@@ -488,7 +600,6 @@ test("player contract sources select every native consumer and their drift gate"
       "server",
       "android",
       "runtime",
-      "linux",
       "edge_rust",
       "edge_server",
       "edge_wpe",
@@ -508,7 +619,6 @@ test("the widget-frames fixture selects the protocol lane and the shared crates"
     "android",
     "runtime",
     "windows",
-    "linux",
     "edge_rust",
     "edge_server",
     "edge_wpe",
@@ -518,6 +628,14 @@ test("the widget-frames fixture selects the protocol lane and the shared crates"
     assert.equal(result[area], true, area);
   assert.equal(result.ios, false);
   assert.equal(result.docs, false);
+});
+test("the shared forecast timelines run every walker that reads them", () => {
+  const result = affected([
+    "packages/manifest-schema/schedule-forecast-fixtures.json",
+  ]);
+  for (const area of ["server", "player_core", "browser_player", "android"])
+    assert.equal(result[area], true, area);
+  assert.equal(result.dashboard, false);
 });
 test("shared schema contracts distinguish players from ordinary API consumers", () => {
   for (const path of [
@@ -536,11 +654,13 @@ test("shared schema contracts distinguish players from ordinary API consumers", 
     "docs",
     "e2e",
     "server",
+    "supervisor",
   ]);
   assert.deepEqual(selected(["packages/api-schema/generated/openapi.d.ts"]), [
     "container",
     "dashboard",
     "e2e",
+    "supervisor",
   ]);
   for (const path of [
     "packages/api-schema/README.md",
@@ -548,6 +668,17 @@ test("shared schema contracts distinguish players from ordinary API consumers", 
     "packages/settings-schema/README.md",
   ])
     assert.deepEqual(selected([path]), ["docs"], path);
+});
+test("shared operations fixtures select Server and Studio without native Players", () => {
+  for (const path of [
+    "packages/api-schema/operations/fleet-attention.json",
+    "packages/api-schema/operations/studio-paths.json",
+  ])
+    assert.deepEqual(
+      selected([path]),
+      ["container", "dashboard", "e2e", "server", "supervisor"],
+      path,
+    );
 });
 test("OpenAPI contract changes run server route parity", () => {
   for (const path of ["docs/openapi/core.yaml", "docs/openapi.yaml"]) {
@@ -597,66 +728,6 @@ test("full run and empty diff", () => {
   );
   assert.deepEqual(selected([]), []);
 });
-test("Linux release contract is limited to package, update, and CI inputs", () => {
-  for (const path of [
-    "apps/player-linux/src/core/player.ts",
-    "apps/player-linux/src/core/player.test.ts",
-    "apps/player-linux/src/main/runtime-messages.ts",
-    "apps/player-linux/conformance/runner.cjs",
-    "apps/player-linux/README.md",
-    "packages/player-runtime/src/engine/player-machine.test.ts",
-    "packages/player-runtime/conformance/run.mjs",
-  ])
-    assert.equal(linuxReleaseContractRequired([path]), false, path);
-
-  for (const path of [
-    "apps/player-linux/package.json",
-    "apps/player-linux/electron-builder.config.cjs",
-    "apps/player-linux/src/assets/loading.png",
-    "apps/player-linux/src/core/self-update.ts",
-    "apps/player-linux/src/core/autostart.ts",
-    "apps/player-linux/src/core/identifiers.ts",
-    "packages/player-runtime/src/engine/player-machine.ts",
-    "scripts/build-linux-player-release.sh",
-    "scripts/verify-linux-player-release.mjs",
-    "package-lock.json",
-    ".github/workflows/validate-linux.yml",
-    "scripts/ci/affected.mjs",
-  ])
-    assert.equal(linuxReleaseContractRequired([path]), true, path);
-
-  assert.equal(linuxReleaseContractRequired([], { full: true }), true);
-  assert.equal(
-    linuxReleaseContractRequired(["packages/player-runtime/README.md"]),
-    false,
-  );
-});
-test("Linux release selection is exported for the workflow caller", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "tilecast-linux-output-"));
-  const output = join(cwd, "github-output");
-  const run = (path) =>
-    execFileSync(
-      process.execPath,
-      [
-        fileURLToPath(new URL("./affected.mjs", import.meta.url)),
-        path,
-        "--github-output",
-      ],
-      { env: { ...process.env, GITHUB_OUTPUT: output }, encoding: "utf8" },
-    );
-  try {
-    run("apps/player-linux/src/core/player.ts");
-    assert.match(
-      readFileSync(output, "utf8"),
-      /linux_release_contract=false\n/,
-    );
-    writeFileSync(output, "");
-    run("apps/player-linux/package.json");
-    assert.match(readFileSync(output, "utf8"), /linux_release_contract=true\n/);
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
-});
 test("main expands relevant Edge changes, while docs stay inexpensive", () => {
   assert.equal(
     affected(["apps/edge/tilecastd/src/config.rs"], { fullEdge: true })
@@ -704,6 +775,18 @@ test("actual stacked base excludes base-only commits and retains rename/delete p
   }
 });
 
+test("the Mosaic collector has its own lane and shares its registry with the server", () => {
+  assert.deepEqual(selected(["apps/mosaic/src/index.ts"]), ["mosaic"]);
+  const registry = affected(["apps/mosaic/contract/metrics.json"]);
+  assert.equal(registry.mosaic, true);
+  assert.equal(registry.server, true);
+  assert.equal(
+    affected(["apps/server/internal/mosaic/metrics.json"]).mosaic,
+    true,
+  );
+  assert.equal(affected(["packages/design-tokens/semantic.css"]).mosaic, true);
+});
+
 test("the phone setup relay has its own lane", () => {
   assert.deepEqual(selected(["apps/setup-relay/src/rendezvous.ts"]), [
     "setup_relay",
@@ -730,14 +813,21 @@ test("Browser Player has its own lane and follows the Runtime and the server cod
   assert.ok(areas.includes("browser_player"));
   assert.deepEqual(selected(["apps/player-web/src/application.ts"]), [
     "browser_player",
+    "container",
+    "e2e",
+    "supervisor",
   ]);
-  // The Companion extension rides the Browser Player lane.
-  for (const path of [
-    "apps/browser-companion/src/background.ts",
-    "packages/companion-protocol/src/protocol.ts",
-  ]) {
-    assert.deepEqual(selected([path]), ["browser_player"], path);
-  }
+  // The Companion extension rides the Browser Player lane but is not
+  // embedded in the Server image; its shared protocol is.
+  assert.deepEqual(selected(["apps/browser-companion/src/background.ts"]), [
+    "browser_player",
+  ]);
+  assert.deepEqual(selected(["packages/companion-protocol/src/protocol.ts"]), [
+    "browser_player",
+    "container",
+    "e2e",
+    "supervisor",
+  ]);
   for (const path of [
     "apps/server/internal/web/player.go",
     "apps/server/internal/httpapi/browser_player.go",
@@ -771,24 +861,58 @@ test("Browser Player has its own lane and follows the Runtime and the server cod
   );
 });
 
+test("Browser Player image inputs select Supervisor, but test-only inputs do not", () => {
+  for (const path of [
+    "apps/player-web/src/application.ts",
+    "apps/player-web/scripts/build.mjs",
+    "packages/player-runtime/src/engine/player-machine.ts",
+    "packages/player-runtime/static/fonts/example.woff2",
+    "packages/player-activity/src/sessions.ts",
+    "packages/player-active-hours/src/active-hours.ts",
+    "packages/companion-protocol/src/protocol.ts",
+    "packages/companion-protocol/package.json",
+    "packages/player-contracts/player-capabilities.json",
+  ]) {
+    const result = affected([path]);
+    assert.equal(result.container, true, path);
+    assert.equal(result.supervisor, true, path);
+  }
+  for (const path of [
+    "apps/player-web/src/application.test.ts",
+    "apps/player-web/vitest.config.ts",
+    "apps/player-web/src/test-support/helpers.ts",
+    "apps/player-web/e2e/frames/playwright.config.ts",
+    "packages/player-runtime/src/engine/player-machine.test.ts",
+    "packages/player-runtime/conformance/run.mjs",
+    "packages/player-runtime/vite.conformance.config.ts",
+    "packages/player-activity/src/sessions.test.ts",
+    "packages/player-active-hours/src/active-hours.test.ts",
+    "packages/companion-protocol/src/protocol.test.ts",
+  ]) {
+    const result = affected([path]);
+    assert.equal(result.browser_player, true, path);
+    assert.equal(result.supervisor, false, path);
+    assert.equal(result.container, false, path);
+  }
+});
+
 test("shared Player policy selects its consumers and the cross-player pin", () => {
   for (const path of [
     "packages/player-activity/src/sessions.ts",
     "packages/player-activity/package.json",
   ]) {
     const result = affected([path]);
-    for (const area of ["linux", "browser_player", "edge_activity"])
+    for (const area of ["browser_player", "edge_activity"])
       assert.equal(result[area], true, `${path} ${area}`);
     assert.equal(result.android, false, path);
   }
   const hours = affected(["packages/player-active-hours/src/active-hours.ts"]);
-  assert.equal(hours.linux, true);
   assert.equal(hours.browser_player, true);
   assert.equal(hours.edge_activity, false);
   const fixture = affected([
     "packages/settings-schema/active-hours-fixtures.json",
   ]);
-  for (const area of ["player_core", "linux", "browser_player"])
+  for (const area of ["player_core", "browser_player"])
     assert.equal(fixture[area], true, area);
 });
 
@@ -818,4 +942,68 @@ test("a change to a build graph reruns the release input checks and nothing else
     assert.equal(affected([file]).ci, true, file);
   assert.equal(affected(["apps/player-windows/src/main.rs"]).ci, false);
   assert.equal(affected(["apps/player-windows/Cargo.toml"]).windows, true);
+});
+
+test("the docs build consumes the server installer and canonical Compose file", () => {
+  for (const path of [
+    "deploy/docker/install.sh",
+    "deploy/docker/compose.yml",
+  ]) {
+    const result = affected([path]);
+    assert.equal(result.docs, true, path);
+    assert.equal(result.container, true, path);
+  }
+});
+
+test("the Studio preview security adapter selects the Browser Player lane", () => {
+  for (const path of [
+    "apps/server/internal/httpapi/preview_frame.go",
+    "apps/server/internal/httpapi/middleware.go",
+    "apps/dashboard/src/content/previewMedia.ts",
+    "apps/dashboard/src/content/WidgetPreviewHost.tsx",
+  ])
+    assert.ok(selected([path]).includes("browser_player"), path);
+  assert.ok(
+    !selected(["apps/server/internal/httpapi/media.go"]).includes(
+      "browser_player",
+    ),
+  );
+});
+
+test("the shared security host and corpus select the Windows lane", () => {
+  for (const path of [
+    "packages/player-contracts/fixtures/extension-security/probe.js",
+    "packages/player-runtime/conformance/security/security-host.ts",
+    "packages/player-runtime/conformance/security.mjs",
+    "packages/player-runtime/vite.security.config.ts",
+    "packages/player-runtime/src/plugins/external.ts",
+    "packages/player-runtime/src/widgets/host.ts",
+  ])
+    assert.ok(selected([path]).includes("windows"), path);
+});
+
+test("the progress evidence corpus selects every host that replays it", () => {
+  const lanes = selected([
+    "packages/player-contracts/fixtures/progress-evidence.json",
+  ]);
+  for (const lane of ["player_core", "windows", "android", "browser_player"])
+    assert.ok(lanes.includes(lane), lane);
+});
+
+test("the Watch Live degradation ladder selects Player Core and the Browser Player", () => {
+  const lanes = selected([
+    "packages/player-contracts/fixtures/watch-live-degradation.json",
+  ]);
+  for (const lane of ["player_core", "browser_player"])
+    assert.ok(lanes.includes(lane), lane);
+});
+
+test("the shared security host and corpus select the Android lane", () => {
+  for (const path of [
+    "packages/player-contracts/fixtures/extension-security/probe.js",
+    "packages/player-runtime/conformance/security/security-host.ts",
+    "packages/player-runtime/conformance/security.mjs",
+    "apps/player-android/conformance/run-security.sh",
+  ])
+    assert.ok(selected([path]).includes("android"), path);
 });

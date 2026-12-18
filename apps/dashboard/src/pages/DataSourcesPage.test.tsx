@@ -39,6 +39,7 @@ vi.mock("../auth/AuthProvider", () => ({
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 // A release-defined Data Source whose provider ID is NOT present in any TypeScript union,
@@ -124,10 +125,17 @@ describe("Data Source card actions", () => {
     name: "Staff announcements",
   } as DataSource;
 
+  const feedSource = {
+    ...source,
+    id: "feed-1",
+    provider: "acme.fleet.screens",
+    name: "Screen status",
+  } as DataSource;
+
   function renderPage() {
     vi.spyOn(api, "listDataSourcesPage").mockResolvedValue({
-      items: [source, formSource],
-      total: 2,
+      items: [source, formSource, feedSource],
+      total: 3,
       page: 1,
       pageSize: 100,
     });
@@ -152,6 +160,15 @@ describe("Data Source card actions", () => {
           capabilities: {},
           uiHints: { gallery: "hidden" },
         },
+        {
+          id: "acme.fleet.screens",
+          role: "data_source",
+          label: "Screen status",
+          group: "Fleet",
+          description: "Screens.",
+          capabilities: {},
+          uiHints: { gallery: "hidden", library: "managed" },
+        },
       ],
     });
     return render(
@@ -171,6 +188,12 @@ describe("Data Source card actions", () => {
     const duplicate = vi
       .spyOn(api, "duplicateDataSource")
       .mockResolvedValue({ ...source, id: "source-2" });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(any-hover: hover) and (any-pointer: fine)",
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
     renderPage();
     fireEvent.contextMenu(await (await desktop()).findByText("District news"));
     fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
@@ -185,6 +208,17 @@ describe("Data Source card actions", () => {
       await (await desktop()).findByText("District news"),
     ).toBeInTheDocument();
     expect(screen.queryByText("Staff announcements")).toBeNull();
+  });
+
+  it("lists a plugin feed without offering to change it", async () => {
+    renderPage();
+    const row = (await (await desktop()).findByText("Screen status")).closest(
+      "tr",
+    )!;
+    fireEvent.click(within(row).getByRole("button", { name: /Screen status/ }));
+    expect(await screen.findByRole("menuitem", { name: "Open" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Duplicate" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 
   it("shows only the load error when the list query fails", async () => {
@@ -232,9 +266,12 @@ describe("Data Source card actions", () => {
     );
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     expect(
-      screen.getByRole("alertdialog", { name: "Delete District news?" }),
+      await screen.findByRole("alertdialog", { name: "Delete District news?" }),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+    );
     expect(remove).not.toHaveBeenCalled();
     fireEvent.click(
       (await desktop()).getByRole("button", {
@@ -242,7 +279,11 @@ describe("Data Source card actions", () => {
       }),
     );
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Delete",
+      }),
+    );
     await waitFor(() =>
       expect(remove).toHaveBeenCalledWith("source-1", "csrf-token"),
     );

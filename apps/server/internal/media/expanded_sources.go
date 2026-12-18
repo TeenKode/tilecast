@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tilecast/tilecast/packages/plugin-sdk/go/plugin"
+
 	"github.com/google/uuid"
 	"github.com/tilecast/tilecast/apps/server/internal/contentdefs"
 	currencydata "golang.org/x/text/currency"
@@ -616,6 +618,46 @@ func typedDatasetSkeleton(provider string, raw json.RawMessage, definition conte
 	return []TypedDataset{{ID: "records", Kind: "records", Fields: outputDataSourceFields(definition.OutputSchema, configuration), Attribution: definition.Attribution}}
 }
 
+// projectsTypedPayload reports whether the host or a plugin writes the
+// complete typed-dataset payload of a provider: the form_records adapter, and
+// every plugin feed.
+func (s *Service) projectsTypedPayload(provider string) bool {
+	if definition, ok := s.definitions.DataSource(provider); ok && definition.AdapterID == "form_records" {
+		return true
+	}
+	_, feed := s.pluginFeed(provider)
+	return feed
+}
+
+// pluginFeed returns the provider of a feed that a bundled plugin or an
+// installed package publishes. The plugin host owns its Data Source rows.
+func (s *Service) pluginFeed(provider string) (plugin.DataSourceProvider, bool) {
+	if s == nil {
+		return nil, false
+	}
+	if registered, ok := s.contributed[provider]; ok {
+		return registered, plugin.ValidFeedProviderID(provider)
+	}
+	return s.packageFeed(provider)
+}
+
+// expiredFeedPayload keeps the dataset identity and fields of a feed payload
+// whose validity ended, empties the records, and marks each dataset
+// unavailable.
+func expiredFeedPayload(payload json.RawMessage) (json.RawMessage, error) {
+	var data TypedDatasetPayload
+	if err := json.Unmarshal(payload, &data); err != nil {
+		return nil, err
+	}
+	for index := range data.Datasets {
+		data.Datasets[index].Records = nil
+		data.Datasets[index].Values = nil
+		data.Datasets[index].Points = nil
+		data.Datasets[index].Unavailable = true
+	}
+	return json.Marshal(data)
+}
+
 func (s *Service) PlayerTypedDataSourceConfiguration(ctx context.Context, id uuid.UUID, provider string, raw json.RawMessage) (json.RawMessage, error) {
 	if provider == "manual" {
 		var config ManualSourceConfig
@@ -633,16 +675,24 @@ func (s *Service) PlayerTypedDataSourceConfiguration(ctx context.Context, id uui
 		}
 		return payload, nil
 	}
-	if definition, ok := s.definitions.DataSource(provider); ok && definition.AdapterID == "form_records" {
-		// Plugin-projected sources cache a complete typed-dataset payload (Forms writes one
-		// dataset per saved view). Only approved, output-eligible records reach this payload,
-		// so unapproved records and their attachments never enter a manifest.
+	if s.projectsTypedPayload(provider) {
+		// Plugin-projected sources cache a complete typed-dataset payload. Forms writes one
+		// dataset per saved view, and only approved, output-eligible records reach it, so
+		// unapproved records and their attachments never enter a manifest. A plugin feed
+		// writes its effective records at each publication and override change.
 		var payload json.RawMessage
-		if err := s.db.QueryRow(ctx, `SELECT cached_payload FROM data_source_refresh_states WHERE data_source_id=$1`, id).Scan(&payload); err != nil {
+		var expires *time.Time
+		if err := s.db.QueryRow(ctx, `SELECT cached_payload,cache_expires_at FROM data_source_refresh_states WHERE data_source_id=$1`, id).Scan(&payload, &expires); err != nil {
 			return nil, err
 		}
 		if len(payload) == 0 {
 			return json.RawMessage(`{"datasets":[]}`), nil
+		}
+		if _, feed := s.pluginFeed(provider); feed && expires != nil && !expires.After(time.Now()) {
+			// A feed publication says how long its records stay valid. Past
+			// that time the Player shows the datasets as unavailable and
+			// never the records.
+			return expiredFeedPayload(payload)
 		}
 		return payload, nil
 	}
@@ -740,14 +790,16 @@ func (s *Service) PlayerTypedDataSourceConfiguration(ctx context.Context, id uui
 		records = append(records, TypedRecord{ID: record.ID, Values: values})
 	}
 	var selection *DateSelection
+	maxItems := 0
 	if config.DateSelection.Enabled {
 		copy := config.DateSelection
 		selection = &copy
+		maxItems = config.MaxItems
 	}
 	cachedAt, staleAt := prepared.CachedAt, prepared.StaleAt
 	return json.Marshal(TypedRecordData{
 		Fields: s.availableDataSourceFields(provider, raw), Records: records,
 		CachedAt: &cachedAt, StaleAt: &staleAt, UsingCachedData: prepared.UsingCachedData,
-		Unavailable: prepared.Unavailable, DateSelection: selection, DateField: "date",
+		Unavailable: prepared.Unavailable, DateSelection: selection, DateField: "date", MaxItems: maxItems,
 	})
 }

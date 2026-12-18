@@ -6,9 +6,9 @@ Spanish (`es`), Russian (`ru`), French (`fr`), Hindi (`hi`), Portuguese
 (`pt`), Bengali (`bn`), Simplified Chinese (`zh`), and Dutch (`nl`) ship
 alongside it.
 
-All sixteen Studio namespaces (`account`, `activity`, `alerts`, `auth`,
-`common`, `content`, `errors`, `forms`, `layouts`, `navigation`, `playlists`,
-`plugins`, `review`, `schedules`, `screens`, `settings`) have locale files.
+All seventeen Studio namespaces (`account`, `activity`, `alerts`, `auth`,
+`common`, `content`, `definitions`, `errors`, `forms`, `layouts`, `navigation`, `playlists`,
+`plugins`, `review`, `schedules`, `screens`, `settings`, `system`) have locale files.
 The full-tree scan still reports existing untranslated strings. Dashboard CI
 scans changed `.ts` and `.tsx` files under `src/` against the PR base. It fails
 for new findings. Use the full scan to see existing findings. Use
@@ -56,6 +56,9 @@ save or cancel.
   right language.
 - Once the account's saved preference loads, `DashboardShell` applies it; the
   saved preference beats the cache.
+- Studio tab titles use the current route breadcrumb and its resource name,
+  when available. Route metadata supplies the translation key; resource names
+  remain as entered by the user.
 - `<html lang>` follows the active language, and `<html dir>` follows the
   language's text direction. Direction uses `Intl.Locale.getTextInfo()` where
   available with a compact script/language fallback. The direction behavior is

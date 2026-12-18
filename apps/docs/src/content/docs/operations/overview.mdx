@@ -9,6 +9,8 @@ import darkScreenshot from "../../../assets/screenshots/studio-overview-dark.png
 
 **Overview** is the first page in Studio. It starts with one plain-language sentence about your fleet right now, such as "Most of your fleet is online, but 4 screens need attention." Below it, the detailed cards answer five questions in order: is the fleet up, what is wrong, what is on air, what happens next, and did playback go as expected while you were away. Each card links to the page with the records behind it.
 
+The [iPhone and iPad app](../../studio/ios-app/#native-screens) has a native Overview with the same sentence, counts, attention order, and recommendations.
+
 <Screenshot
   src={screenshot}
   darkSrc={darkScreenshot}
@@ -56,7 +58,26 @@ A screen is listed when Tilecast has a reason to think a person should look at i
 
 A **Disabled** screen isn't listed. An Owner or Administrator turned it off on purpose, so it counts only in the fleet total. A screen that is **Recently online** isn't listed either. It lost its connection a moment ago and is inside the two-minute grace period.
 
-A safe-mode incident clears automatically when the Player confirms healthy playback with safe mode off, including after a restart or update. The recovered incident stays in Activity history. An online connection alone does not clear it. See the [Activity contract](https://github.com/gbyo/tilecast/blob/main/docs/activity.md#incidents) for the recovery rules.
+A safe-mode incident clears automatically when the Player confirms healthy playback with safe mode off, including after a restart or update. The recovered incident stays in Activity history. An online connection alone does not clear it. See the [Activity contract](https://github.com/TeenKode/tilecast/blob/main/docs/activity.md#incidents) for the recovery rules.
+
+## Recommendations and tips
+
+**Recommendations** appears when Studio finds ways to improve your installation.
+It can suggest reviewing legacy Linux Players, available Player updates, backups,
+HTTPS, content assignments, display groups, or playback incidents. Each suggestion
+opens the relevant part of Studio.
+
+Recommendations use the records available to your account. They disappear when
+the underlying condition is resolved. You can dismiss a suggestion for the
+current affected screens or release. Dismissals are saved for your account in
+the current browser, and a changed set of affected screens can bring a suggestion back.
+
+Studio also shows short tips in the places where a feature is useful, such as
+schedules, display groups, data sources, layouts, plugins, and roles. You can
+dismiss these tips without changing any settings. When assigning content to Edge
+or Browser Player, the content picker can explain the Player's limitations
+before you confirm an assignment. After a supported Server
+release, administrators can see a short release summary on Overview.
 
 ## On air now and Playing
 
@@ -82,4 +103,4 @@ If Players confirmed no playback and none was expected, Overview says there is n
 - Overview reads the screen list. Studio lists up to 500 screens.
 - If one part can't load, that part shows an error and the rest of the page keeps working.
 
-Only an Owner or Administrator sees **Pair screen** on an installation with no screens.
+The Owner sees a first-run guide when no screens are present. It tracks pairing, ready media, and confirmed playback from the server. Users allowed to pair screens can select **Add screen** to choose a device, download an available verified package, or enter an existing pairing code.

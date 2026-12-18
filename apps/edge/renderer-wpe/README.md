@@ -14,7 +14,7 @@ The Tilecast Linux display engine: a small C11/GLib embedder of WPE WebKit 2.54+
 
 ## Motion preference
 
-WebKit 2.54 inverts `WPE_SETTING_REDUCED_MOTION`: with the default (`FALSE`) pages see `prefers-reduced-motion: reduce`. A signage display has no viewer preference, and the Player Runtime's artwork (the Cast logo) stops animating under `reduce`. `main.c` sets the setting to `TRUE`, which gives `no-preference`. Recheck this when the pinned WPE version in `release/build-wpe.sh` changes.
+A signage display has no viewer preference, and the Player Runtime's startup reveal and artwork (the Cast logo) stop animating under `prefers-reduced-motion: reduce`. WebKit 2.54.0 and 2.54.1 invert `WPE_SETTING_REDUCED_MOTION`, so `TRUE` gives `no-preference`; WebKit bug 325212 removed the inversion in 2.54.2, so `FALSE` gives `no-preference` from then on. `main.c` chooses the value from the WebKit version that is loaded at run time (`src/motion-setting.h`), because a newer 2.54 library has the same SONAME and can run under the same binary. Recheck this when the pinned WPE version in `release/build-wpe.sh` changes.
 
 ## What it serves
 
@@ -27,7 +27,12 @@ WebKit 2.54 inverts `WPE_SETTING_REDUCED_MOTION`: with the default (`FALSE`) pag
 `web/tilecast-bridge.js` implements the runtime's host contract, `TilecastRuntimeHostV1`, on two script message handlers. It only translates: projection, timing, transitions and evidence belong to the runtime. It advertises capabilities (no remote web, no synchronized timing, no discovery and no microphone yet), and the runtime decides from them.
 
 - `tilecast` carries events: `runtime.ready`, `presentation.accepted`, `presentation.rejected`, `renderer.progress`, `renderer.item_error`.
-- `tilecastRequest` carries `setup.submit_server_url` and `setup.resume_phone_setup`.
+- `tilecastRequest` carries `setup.submit_server_url`, `setup.resume_phone_setup`, and `setup.respond_phone_setup`.
+
+The native renderer negotiates `wayland-output-v1` with `tilecastd`.
+Only the native compositor observer can send `renderer.output`. The page
+reports content progress through the existing bridge. See the
+[desktop settlement contract](../../../docs/tilecast-edge-desktop.md#readiness-settlement-and-activity).
 
 Layout and Widget items arrive as references (`{"layoutId"}`, `{"widgetAssetId"}`) with a projection context: the needed manifest subset, the corrected clock offset and a media alias table. The adapter passes the context to the Player Runtime, which projects the items with its projection compatibility code (the same code the Electron player runs) before it accepts the activation, and re-projects them every 30 seconds. `tcmedia://variant/<asset>/<variant>` addresses in a projected tree, and the Brand Bug plugin's logo, resolve only through the alias table, and only to capabilities granted for the activation.
 
@@ -55,6 +60,11 @@ For an H.264 Watch Live lease, `tilecastd` sends `live_encoder.start` and the re
 The headless end-to-end test runs this path with SHM buffers. The DMA-BUF import on a physical DRM display has no CI coverage; the release canary checks it.
 
 ## Build and test
+
+The CMake build uses `wayland-scanner` and the stable `presentation-time`
+XML from `wayland-protocols`. The development and release builder images
+provide both. The finished renderer uses the existing `libwayland-client0`
+host dependency.
 
 ```sh
 docker build -t tilecast-wpe-dev -f ci/Dockerfile ci

@@ -4,9 +4,25 @@ The bootstrap identity endpoint is public and returns only the product identifie
 
 ## Presentation capability reports
 
-A heartbeat that omits all presentation capability fields keeps the last report.
-An explicit empty schema list or capability map clears that part of the report.
+A heartbeat with `presentationSchemaVersions` is a full report.
+It replaces the stored schemas, capability table, and `webRuntimeVersion` together, so no part of an older report stays.
+An empty schema list is an explicit report of no support.
+The server then blocks Widget content for that Player, and it does not treat the Player as a Player that has not reported.
+When a full report has no `webRuntimeVersion`, the server takes `web.remote` from `nativePresentationCapabilities`.
+The Browser Player reports `web.remote` in both fields.
+A heartbeat without `presentationSchemaVersions` keeps the stored schemas and capability table.
+A capability table without schema versions is not a report, so it does not clear the stored table.
+A heartbeat that sends only `webRuntimeVersion` or `webBundleLimitBytes` changes only those fields.
 A reduced WebSocket status must not clear the stored presentation capabilities.
+
+Edge and Android report the support of their last Runtime ready report, inside
+the installed release. A capability that the release does not ship is not
+reported, and a version above the release's version is lowered to it. A
+renderer restart or a WebView reconnect does not change the report, because
+renderer health is reported separately. `web.remote` is reported as
+`webRuntimeVersion`, never in `nativePresentationCapabilities`. Before a
+Runtime is ready for the first time, Edge reports its installed release and
+Android reports schema 1 with its earlier capability table.
 
 ## Website URL variables (`web.remote` 3)
 
@@ -36,10 +52,10 @@ The Player expands them when the Website surface starts, not when it projects th
 4. An authenticated Owner or Administrator resolves the visible code, reviews the metadata, and approves or rejects it.
 5. The player polls with `Authorization: Pairing <poll-secret>`. The visible code cannot poll.
 6. The first approved poll atomically marks the session claimed and returns a one-time enrollment token.
-7. The player exchanges that token once. The server creates `tc_device_<public-id>.<secret>`, stores only the secret hash, clears the enrollment-token hash, and returns the credential once.
+7. The player exchanges that token once, within ten minutes of the claim; a later attempt receives `410 pairing_expired`, and the server clears the token hash. The server creates `tc_device_<public-id>.<secret>`, stores only the secret hash, clears the enrollment-token hash, and returns the credential once.
 8. The player stores the credential with Android Keystore and removes all temporary pairing secrets.
 
-Pairing sessions expire after ten minutes. Codes use an unambiguous alphabet and are compared through indexed SHA-256 hashes. Expired records are marked during pairing activity and may be removed by later maintenance.
+Pairing sessions expire after ten minutes. The Player does not compare the `expiresAt` value to its own clock. It records the time it received the session and expires the session after the lifetime that `expiresAt` minus `serverTime` gives, so a wrong device clock does not shorten the session. Codes use an unambiguous alphabet and are compared through indexed SHA-256 hashes. Expired records are marked during pairing activity and may be removed by later maintenance.
 
 ### Approval URL
 
@@ -77,8 +93,14 @@ It never returns a permanent bearer credential to JavaScript.
 A single-use P-256 device-key challenge can restore a lost session cookie.
 Managed recovery advances the binding epoch and invalidates older bindings.
 Browser cookie requests require the same HTTPS origin.
+The Browser selection response can include up to 24 hours of Server decisions, in at most 64 intervals.
+The Host must match the manifest version before it prepares a decision.
+An older Server can omit these intervals. An older Player can ignore them.
 They reach the shared Player handlers only through an explicit route allowlist.
 They cannot authorize Studio, native updates, capture, or platform provisioning.
+For Display Groups, Browser Player uses the group epoch for assignments.
+The Server supplies `playbackAnchor` for schedules, takeovers and Quick
+Present. It identifies the start of the selection, even after a restart.
 See [Browser Player architecture](browser-player.md).
 
 Player endpoints accept `Authorization: Bearer <device-credential>`. Dashboard cookies are never accepted. `/api/v1/player/socket` uses protocol version 1 and supports `player.hello`, `player.status`, `server.ping`, and `player.pong`. The `server.ping` `timestamp` is RFC 3339 with sub-second precision (servers before this change sent whole seconds), so a player can sample its clock offset from it. `/api/v1/player/heartbeat` is the lower-frequency fallback.
@@ -123,6 +145,25 @@ heartbeat field ships server-first: the strict HTTP fallback rejects a
 heartbeat with unknown fields, so the server accepts a field before any
 player sends it.
 
+Native Players capture the producing release family and version when a
+telemetry sample is queued. They send them as optional
+`Tilecast-Player-Family` and `Tilecast-Player-Version` headers on
+`POST /api/v1/player/telemetry`, leaving the JSON body compatible with
+older Servers. The Server attributes only recognized release identities;
+missing or invalid headers never prevent ingestion and leave the sample
+unattributed. A late sample is not stamped with the uploading Player's version.
+
+Edge reports `renderer_startup_failed` or `drm_display_unavailable` when
+the renderer fails before IPC startup. These are stable, bounded tokens,
+not raw system logs. They use the existing `lastRendererFailure` heartbeat
+field for diagnostic history and the telemetry `rendererState` field for
+current health. The server maps fresh startup-failure telemetry to
+`renderer_unavailable` with the specific cause. New playback progress or
+a later renderer observation supersedes that failure. A preview attempt may
+report the same codes as `failureStatus` without an image. These failure
+codes do not grant access to a cached preview or change protected capture
+checks.
+
 Edge also reports stream-backed video: the `media-streaming` presentation
 capability and the activation's `streamBackedAssetCount`, the number of
 videos playing through origin range reads without a complete local copy.
@@ -139,7 +180,7 @@ renderer failure as a diagnostic fact.
 
 ### Release family
 
-A heartbeat may carry `playerFamily` (`android`, `electron-linux`, `edge` or `windows`) and, for Tilecast Edge and Windows Player, `playerArchitecture` (`x86_64` or `aarch64`). The server records only these values; another value is recorded as absent and never rejects the heartbeat. Player Updates target a release only at screens of its family and architecture. A player that does not report a family keeps the family its platform always meant: `linux` is `electron-linux`, `windows` is `windows`, and every other platform is `android`.
+A heartbeat may carry `playerFamily` (`android`, `electron-linux`, `edge`, `windows`, `browser`, or a future identifier matching `^[a-z][a-z0-9-]{0,31}$`) and, for Tilecast Edge and Windows Player, `playerArchitecture` (`x86_64` or `aarch64`). The Server preserves valid future family identifiers for inventory, but they are not eligible for current native Player releases. An invalid family identifier is recorded as absent without rejecting the heartbeat. Player Updates target a release only at screens of its family and architecture. Only a missing family uses the historical platform mapping: `linux` is `electron-linux`, `windows` is `windows`, and other native platforms are `android`. Browser Players never participate in native updates.
 
 `install_player_update` payloads carry `playerFamily` and `expectedArtifactSha256` beside `expectedVersionCode` and the Android field `expectedApkSha256`. A player refuses a payload of another family and never downloads it: Tilecast Edge answers the command with `update_wrong_family`, and the Electron Linux Player reports the deployment `failed`.
 
@@ -176,7 +217,9 @@ Playback-relevant changes send only `{ "type": "manifest.changed", "manifestVers
 
 The manifest version is a label, not an order. A Server that restores its database from a backup reports a lower version. Native Players accept that manifest as the current target and converge to it.
 
-Native Players try a replacement on screen before they commit it. A refusal of the whole activation, or no content evidence in 30 seconds, fails the trial. A failed item does not fail the trial. After a failure, the Player shows the committed presentation and tries the replacement again after one minute, then five minutes, fifteen minutes, and one hour. While the replacement is held back, the heartbeat omits `pendingManifestVersion` and reports `lastSynchronizationError` as `activation_trial_failed:<reason>`. The reasons are `renderer_refused`, `no_content_evidence`, `activation_rejected`, and `trial_interrupted`. See [Native Player Core](player-core.md#activation-trials).
+Native Players try a replacement on screen before they commit it. A refusal of the whole activation, no content evidence in 30 seconds, or failure to promote at the deadline fails the trial. A failed item does not fail the trial. After a failure, the Player shows the committed presentation and tries the replacement again after one minute, then five minutes, fifteen minutes, and one hour. While the replacement is held back, the heartbeat omits `pendingManifestVersion` and reports `lastSynchronizationError` as `activation_trial_failed:<reason>`. The reasons are `renderer_refused`, `no_content_evidence`, `activation_rejected`, `promotion_failed`, and `trial_interrupted`. See [Native Player Core](player-core.md#activation-trials).
+
+The manifest’s `serverTime` samples the clock after content projection, immediately before response encoding. Players use it to correct their clocks; it does not participate in the stable manifest identity or ETag. Scheduling and availability within the manifest use a consistent snapshot taken at the beginning of the build.
 
 Synchronized playlists use that same boundary rule. Their monotonic shared timeline supplies the boundary, so rapid manifest revisions coalesce without remounting the current item several times. Takeovers and root Layout presentations still activate immediately; root Layouts do not emit playlist boundaries.
 
@@ -198,6 +241,17 @@ Manifest schema 18 carries external Widget components. Each component names its 
 Manifest schema 19 carries executable external Widget components for Players reporting `widget.external-runtime@2`. Each component names its package ID, the verified package digest, and a `frame` block with the sandbox frame SHA-256, size, and download path. The Player fetches each frame from `GET /api/v1/player/packages/{packageId}/widgets/{widgetId}/frame` with its device credential, verifies the exact size and SHA-256, pins the bytes in a frame resource domain separate from raw bundles, and only then stores the pending manifest. Preparation is prepare-before-switch: a failed frame keeps the last known playable activation, and old frame bytes stay pinned while the draining activation needs them. Each frame document carries its own policy meta tag, pinned equal to the delivery response policy minus `sandbox`. Bytes-loading hosts enforce the meta tag. Navigating hosts add the iframe sandbox attribute, or navigate bare and take the served `sandbox` directive when their serving layer only sees bare navigations; see [Browser Player architecture](browser-player.md).
 
 Every host runs the same frame lifecycle. The manifest claim joins verified bytes at preparation. The port mints one grant per claim and builds the projection authorization table. The projector joins each claim to its authorized URI and rejects the activation on any mismatch. The serving layer answers only tabled URIs, as `text/html`, under the shared sandbox policy. A revision mints new grants and drains the old ones with their generation. A downgrade to a manifest without frames activates with an empty table, and the old frame URIs stop resolving. The URI shape, headers, and execution-ABI version are pinned in `packages/player-contracts/fixtures/widget-frames.json`; hosts assert that fixture in their own suites.
+
+Native Players retry a missing, corrupt or unreachable frame for the same
+manifest digest. The preparation worker applies bounded exponential backoff
+from five seconds to five minutes, subject to the next synchronization pass.
+The committed presentation stays in place. A retry never bypasses verification
+of the exact size and SHA-256 of the frame.
+
+The Server sets `Cache-Control: private, no-cache, no-transform` on Widget
+and external Plugin frame downloads. Reverse proxies must preserve the exact
+document bytes and digest validator. HTML optimization and analytics script
+injection cause frame verification to fail.
 
 Manifest schema 20 carries executable external Plugin surfaces for Players reporting `plugin.external-runtime@1`. This capability is separate from `widget.external-runtime@2`. A Player that reports only the Widget capability receives no external Plugin entry. A capable Player receives schema 20 even when the plugin array is empty, so the first surface can use the plugin-only refresh. Each entry names its verified package, a frame claim, its surfaces, bounded state, and a deadline at most five minutes ahead. The Player fetches the frame from `GET /api/v1/player/packages/{packageId}/plugins/{pluginId}/frame`, verifies it, and serves it under a stricter response policy than a Widget frame. Plugin frame grants are independent of presentation media grants and Widget grants. A plugin-only change does not activate a presentation. See [External Player plugins](external-player-plugins.md) for the contract and the support matrix.
 
@@ -257,7 +311,7 @@ Data Document field descriptors also carry an optional semantic `role`. The
 Server preserves it from the Data Source field, and Player schemas accept a
 lowercase identifier of up to 40 letters, digits, or underscores, beginning
 with a letter. The shared Widget role vocabulary is defined in
-`docs/widgets-v2-authoring-and-first-wave.md`.
+`docs/widget-authoring.md`.
 
 Configuration v1 also carries typed `reliability`, `power`, `managedKiosk`, and `accessibility` sections. Status reports distinguish configured and effective reliability mode and include throttled foreground, boot attempts, commissioning step and completion, cached fallback, last healthy playback/sync/connection, lock-task, accessibility, active-hours, sleep/wake, recovery, safe-mode, self-test, update-readiness, and maintenance-session state. Foreground package is omitted from non-administrative diagnostics and is never retained as unbounded history.
 

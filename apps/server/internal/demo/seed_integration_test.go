@@ -17,8 +17,10 @@ import (
 	"github.com/tilecast/tilecast/apps/server/internal/contentdefs"
 	"github.com/tilecast/tilecast/apps/server/internal/database"
 	"github.com/tilecast/tilecast/apps/server/internal/devices"
+	"github.com/tilecast/tilecast/apps/server/internal/fonts"
 	"github.com/tilecast/tilecast/apps/server/internal/layouts"
 	"github.com/tilecast/tilecast/apps/server/internal/media"
+	"github.com/tilecast/tilecast/apps/server/internal/playbackplan"
 	"github.com/tilecast/tilecast/apps/server/internal/playlists"
 	"github.com/tilecast/tilecast/apps/server/internal/plugins"
 	"github.com/tilecast/tilecast/apps/server/internal/presentations"
@@ -116,7 +118,8 @@ func newTestServices(t *testing.T, pool *pgxpool.Pool) Services {
 	approvalService.SetProvider(approvals.TypePlaylist, playlistService)
 	approvalService.SetProvider(approvals.TypeLayout, layoutService)
 	approvalService.SetProvider(approvals.TypeCampaign, campaignService)
-	playlistService.SetApprovalGate(approvalService.GateTx)
+	playlistService.SetApprovalGate(approvalService)
+	layoutService.SetApprovalGate(approvalService.GateTx)
 
 	workers := media.NewWorkerPool(mediaService, slog.New(slog.DiscardHandler))
 	workers.SetExtraProcessor(spanService.ProcessJob)
@@ -130,6 +133,8 @@ func newTestServices(t *testing.T, pool *pgxpool.Pool) Services {
 		DB: pool, Auth: auth.NewService(pool, time.Hour), Devices: deviceService, Presence: presence, Media: mediaService,
 		Playlists: playlistService, Layouts: layoutService, Scheduling: schedulingService, Approvals: approvalService,
 		Plugins: pluginService, Campaigns: campaignService, Settings: settingsService,
+		Fonts:   fonts.NewService(pool, storage, fonts.NewCatalog(true)),
+		Planner: playbackplan.NewSnapshotCurrent(pool, playlistService, schedulingService, presentationService),
 	}
 }
 
@@ -203,7 +208,7 @@ func TestSeedScenariosAreDeterministicAndRerunnable(t *testing.T) {
 		t.Fatalf("open intervals on simulated screens = %d, want 0 (err %v)", openOnSimulated, err)
 	}
 	assertCount(t, pool, `SELECT count(*) FROM screen_state_intervals WHERE started_at>now()`, 0)
-	want := map[string]int{"users": 4, "locations": 4, "screens": 13, "screen_groups": 4, "screen_group_memberships": 10, "playlists": 5, "layouts": 2, "schedules": 3, "campaigns": 1, "content_tags": 4, "assets": 10, "plugin_installations": 1}
+	want := map[string]int{"users": 4, "locations": 4, "screens": 13, "screen_groups": 4, "screen_group_memberships": 10, "playlists": 5, "layouts": 2, "schedules": 3, "campaigns": 1, "content_tags": 4, "assets": 10, "plugin_installations": 3}
 	for table, count := range want {
 		if before[table] != count {
 			t.Errorf("%s = %d, want %d", table, before[table], count)

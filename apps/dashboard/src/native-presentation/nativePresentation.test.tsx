@@ -7,7 +7,14 @@ import {
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   createMemoryRouter,
@@ -29,6 +36,7 @@ import { MediaAssetPresentation } from "@/pages/MediaAssetPresentation";
 import { PlaylistPreviewPage } from "@/pages/PlaylistPreviewPage";
 import { NativePresentationHost } from "./NativePresentationHost";
 import { NativePresentationNavigation } from "./NativePresentationNavigation";
+import { useOpenNativePresentation } from "./openNativePresentation";
 import {
   useNativePresentation,
   usePresentationChrome,
@@ -108,7 +116,7 @@ function installNativeHost({
   context?: "main" | "presentation";
   nativePresentations?: boolean;
   nativeAlerts?: boolean;
-  openReply?: "ok" | "unavailable";
+  openReply?: "ok" | "unavailable" | (() => Promise<unknown>);
 } = {}) {
   const sent: Sent[] = [];
   const postMessage = vi.fn((message: Sent) => {
@@ -128,6 +136,12 @@ function installNativeHost({
           },
         },
       });
+    }
+    if (
+      message.type === "presentation/open" &&
+      typeof openReply === "function"
+    ) {
+      return openReply();
     }
     if (message.type === "presentation/open" && openReply !== "ok") {
       return Promise.resolve({
@@ -319,6 +333,28 @@ describe("opening a native presentation from the main page", () => {
     expect(first?.presentationId).not.toBe(second?.presentationId);
   });
 
+  it("consumes repeated opens across callers while the first is pending", async () => {
+    let acknowledge!: (reply: unknown) => void;
+    const pending = new Promise((resolve) => {
+      acknowledge = resolve;
+    });
+    const host = installNativeHost({ openReply: () => pending });
+    const { result } = renderHook(
+      () => [useOpenNativePresentation(), useOpenNativePresentation()] as const,
+      { wrapper: NativeHostProvider },
+    );
+    await waitFor(() => expect(host.types()).toContain("frontend/ready"));
+    const request = { path: "/__native/modal/asset/asset-1", title: "Asset" };
+    const first = result.current[0](request);
+    expect(await result.current[1](request)).toBe(true);
+    expect(host.ofType("presentation/open")).toHaveLength(1);
+    acknowledge({ version: 1, ok: false, error: { code: "unavailable" } });
+    // Only the initiating caller may show its fallback.
+    expect(await first).toBe(false);
+    expect(await result.current[1](request)).toBe(false);
+    expect(host.ofType("presentation/open")).toHaveLength(2);
+  });
+
   it("does not stack a presentation from inside a presentation page", async () => {
     const host = installNativeHost({ context: "presentation" });
     renderRoutes(routes, "/");
@@ -442,11 +478,23 @@ function FixturePresentation() {
   const [count, setCount] = useState(0);
   const [action, setAction] = useState<string | null>(null);
   const [dialog, setDialog] = useState(false);
+  const [returned, setReturned] = useState<boolean[]>([]);
   usePresentationChrome(
     {
       header: {
         title: `Fixture ${name}`,
-        actions: [{ id: "refresh", label: "Refresh", icon: "activity" }],
+        actions: [
+          {
+            id: "refresh",
+            label: "Refresh",
+            icon: "activity",
+            ...(count === 1
+              ? { busy: true }
+              : count === 2
+                ? { disabled: true }
+                : {}),
+          },
+        ],
       },
       size: "compact",
     },
@@ -471,6 +519,18 @@ function FixturePresentation() {
       <button type="button" onClick={() => setDialog(true)}>
         Open dialog
       </button>
+      <p>Input {JSON.stringify(presentation?.input ?? null)}</p>
+      <button
+        type="button"
+        onClick={() =>
+          void presentation
+            ?.complete("playlist-selection", { kind: "playlist", id: "lobby" })
+            .then((accepted) => setReturned((all) => [...all, accepted]))
+        }
+      >
+        Return lobby
+      </button>
+      <p>Returned {returned.join(",")}</p>
       <Dialog open={dialog} onOpenChange={setDialog}>
         <DialogContent>
           <DialogTitle>Nested dialog</DialogTitle>
@@ -570,6 +630,39 @@ describe("the presentation page", () => {
     ).toBeVisible();
   });
 
+  it("returns one validated result to the caller that asked for it", async () => {
+    const { host } = await bootPresentationPage();
+    host.deliver("presentation/show", {
+      presentationId: "p-1",
+      path: "/__native/modal/fixture/a",
+      input: { kinds: ["playlist"] },
+      result: "playlist-selection",
+    });
+    expect(
+      await screen.findByText('Input {"kinds":["playlist"]}'),
+    ).toBeVisible();
+    const button = screen.getByRole("button", { name: "Return lobby" });
+    await userEvent.click(button);
+    await userEvent.click(button);
+    expect(await screen.findByText("Returned true,false")).toBeVisible();
+    expect(host.ofType("presentation/complete")).toEqual([
+      { presentationId: "p-1", value: { kind: "playlist", id: "lobby" } },
+    ]);
+  });
+
+  it("returns nothing when the caller awaits no result", async () => {
+    const { host } = await bootPresentationPage();
+    host.deliver("presentation/show", {
+      presentationId: "p-1",
+      path: "/__native/modal/fixture/a",
+    });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Return lobby" }),
+    );
+    expect(await screen.findByText("Returned false")).toBeVisible();
+    expect(host.ofType("presentation/complete")).toEqual([]);
+  });
+
   it("refuses routes Studio does not have and paths outside the tree", async () => {
     const { host } = await bootPresentationPage();
     expect(
@@ -624,6 +717,39 @@ describe("the presentation page", () => {
         actionId: "refresh",
       }),
     ).toBe(true);
+    expect(await screen.findByText("Action refresh")).toBeVisible();
+  });
+
+  it("ignores busy, disabled and unknown native actions", async () => {
+    const { host } = await bootPresentationPage();
+    host.deliver("presentation/show", {
+      presentationId: "p-1",
+      path: "/__native/modal/fixture/a",
+    });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Count 0" }),
+    );
+    host.deliver("presentation/action", {
+      presentationId: "p-1",
+      actionId: "refresh",
+    });
+    expect(screen.queryByText("Action refresh")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Count 1" }));
+    host.deliver("presentation/action", {
+      presentationId: "p-1",
+      actionId: "refresh",
+    });
+    expect(screen.queryByText("Action refresh")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Count 2" }));
+    host.deliver("presentation/action", {
+      presentationId: "p-1",
+      actionId: "unknown",
+    });
+    expect(screen.queryByText("Action unknown")).toBeNull();
+    host.deliver("presentation/action", {
+      presentationId: "p-1",
+      actionId: "refresh",
+    });
     expect(await screen.findByText("Action refresh")).toBeVisible();
   });
 
@@ -884,6 +1010,21 @@ describe("media asset details as a native presentation", () => {
       }),
     );
     expect(screen.getByLabelText("Name")).toHaveValue("Front desk");
+  });
+
+  it("offers retry after loading an asset fails", async () => {
+    mocks.api.asset.mockRejectedValueOnce(new Error("Connection lost"));
+    const host = installNativeHost({ context: "presentation" });
+    renderRoutes(routes, "/__native/modal");
+    await waitFor(() => expect(host.types()).toContain("presentation/ready"));
+    host.deliver("presentation/show", {
+      presentationId: "p-1",
+      path: "/__native/modal/asset/asset-1",
+    });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    await userEvent.click(retry);
+    expect(await screen.findByLabelText("Name")).toHaveValue("Front desk");
+    expect(mocks.api.asset).toHaveBeenCalledTimes(2);
   });
 
   it("saves through the normal mutation and updates the header", async () => {

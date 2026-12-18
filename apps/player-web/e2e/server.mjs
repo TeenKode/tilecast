@@ -107,6 +107,10 @@ try {
     TILECAST_MEDIA_ROOT: join(temporary, "media"),
     TILECAST_UPDATE_ROOT: join(temporary, "updates"),
     TILECAST_BACKUP_ROOT: join(temporary, "backups"),
+    TILECAST_PACKAGES_ROOT: join(temporary, "packages"),
+    // Keep the encryption key outside every exportable root, but retain it
+    // for stop/start cycles during this fixture.
+    TILECAST_SECRETS_KEY_FILE: join(temporary, "secrets", "kek.json"),
   };
   // A planned stop is part of a test (a server outage), not a crash.
   let plannedStop = false;
@@ -198,17 +202,26 @@ try {
         },
         (response) => {
           outgoing.writeHead(response.statusCode ?? 502, response.headers);
+          response.on("error", () => outgoing.destroy());
           response.pipe(outgoing);
         },
       );
       forwarded.on("error", () => {
+        if (outgoing.headersSent) {
+          outgoing.destroy();
+          return;
+        }
         outgoing.writeHead(503);
         outgoing.end();
       });
+      incoming.on("error", () => forwarded.destroy());
       incoming.pipe(forwarded);
     },
   );
   frontend.on("upgrade", (incoming, socket, head) => {
+    // Either peer may close first. A write after its FIN ends the pair,
+    // never the harness: an unhandled socket error stops every later test.
+    socket.on("error", () => socket.destroy());
     const forwarded = proxyRequest({
       hostname: "127.0.0.1",
       port: 18982,
@@ -216,6 +229,14 @@ try {
       headers: { ...incoming.headers, host: "localhost:18981" },
     });
     forwarded.on("upgrade", (response, upstream, upstreamHead) => {
+      const close = () => {
+        socket.destroy();
+        upstream.destroy();
+      };
+      upstream.on("error", close);
+      socket.on("error", close);
+      upstream.on("close", close);
+      socket.on("close", close);
       socket.write(
         `HTTP/1.1 101 Switching Protocols\r\n${Object.entries(response.headers)
           .map(([name, value]) => `${name}: ${value}`)

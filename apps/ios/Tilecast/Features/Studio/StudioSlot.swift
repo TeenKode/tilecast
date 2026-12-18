@@ -19,18 +19,12 @@ final class StudioSlot {
     /// The last known frame, so a hidden web view keeps its size and does
     /// not relayout Studio.
     private(set) var lastFrame: CGRect = .zero
-    /// How much of the slot's bottom edge floating chrome (the tab bar)
-    /// covers. Studio is drawn beneath it, so the web view treats this
-    /// height as a bottom safe area: content can scroll under the bar and
-    /// still stop above it.
-    private(set) var coveredBottom: CGFloat = 0
     @ObservationIgnored private var owner: UUID?
 
-    func show(_ frame: CGRect, coveredBottom: CGFloat, for slot: UUID) {
+    func show(_ frame: CGRect, for slot: UUID) {
         owner = slot
         self.frame = frame
         lastFrame = frame
-        self.coveredBottom = coveredBottom
     }
 
     func hide(for slot: UUID) {
@@ -40,33 +34,31 @@ final class StudioSlot {
     }
 }
 
-nonisolated private struct SlotMeasure: Equatable, Sendable {
-    var frame: CGRect
-    var coveredBottom: CGFloat
-}
-
 /// Marks where Studio appears in a layout. Show at most one at a time.
+/// The slot keeps to the safe area of its container, so Studio never
+/// extends beneath a native bar.
 struct StudioSlotView: View {
-    /// Extend beneath floating tab chrome only when the WebView is layered
-    /// behind that chrome. Tilecast uses this on iPhone; iPad keeps Studio
-    /// inside the system content slot so its tab bar/sidebar owns hit testing.
-    var extendsBelowTabBar = false
     @Environment(StudioSlot.self) private var slot
     @State private var id = UUID()
+    @State private var isVisible = false
+    @State private var measurement: CGRect?
 
     var body: some View {
         Color.clear
             // WKWebView handles the keyboard itself, as it does in Safari.
             .ignoresSafeArea(.keyboard)
-            .onGeometryChange(for: SlotMeasure.self) {
-                let covered = extendsBelowTabBar ? $0.safeAreaInsets.bottom : 0
-                var frame = $0.frame(in: .global)
-                frame.size.height += covered
-                return SlotMeasure(frame: frame, coveredBottom: covered)
-            } action: { measure in
-                slot.show(measure.frame, coveredBottom: measure.coveredBottom, for: id)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                measurement = frame
+                if isVisible { slot.show(frame, for: id) }
             }
-            .onDisappear { slot.hide(for: id) }
+            .onAppear {
+                isVisible = true
+                if let measurement { slot.show(measurement, for: id) }
+            }
+            .onDisappear {
+                isVisible = false
+                slot.hide(for: id)
+            }
     }
 }
 
@@ -78,12 +70,12 @@ struct StudioOverlay: View {
     var body: some View {
         GeometryReader { proxy in
             if let page = host.page {
-                let origin = proxy.frame(in: .global).origin
+                let container = proxy.frame(in: .global)
+                let origin = container.origin
                 let frame = slot.frame ?? slot.lastFrame
                 let visible = slot.frame != nil
                 StudioPageView(page: page)
                     .id(ObjectIdentifier(page))
-                    .safeAreaPadding(.bottom, slot.coveredBottom)
                     .frame(width: frame.width, height: frame.height)
                     .offset(x: frame.minX - origin.x, y: frame.minY - origin.y)
                     .opacity(visible ? 1 : 0)

@@ -37,7 +37,17 @@ func (s *Service) requireWidgetSourceUsable(installed map[string]bool, name, pro
 func (s *Service) requireDataSourceSourceUsable(installed map[string]bool, name, provider string) error {
 	definition, ok := s.definitions.DataSource(provider)
 	if !ok {
-		return nil
+		// A bundled plugin's feed is not in the content catalog. An installed
+		// package's feed is.
+		owner, feed := plugins.BundledFeedOwner(provider)
+		if !feed || installed[owner] {
+			return nil
+		}
+		label := owner
+		if definition, known := plugins.Lookup(owner); known {
+			label = definition.Name
+		}
+		return fmt.Errorf("Data Source %q uses provider %q from plugin %q, which is not installed", name, provider, label)
 	}
 	usable, reason := definition.Source.Usable(installed)
 	if usable {

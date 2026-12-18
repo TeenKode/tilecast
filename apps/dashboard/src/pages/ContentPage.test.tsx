@@ -17,7 +17,6 @@ import { capabilitiesFrom } from "../auth/capabilities";
 import { mediaPermissionsFrom } from "../content/mediaPermissions";
 import { authStatusFor, builtinCapabilities } from "../test/capabilities";
 import type { Asset } from "../api/types";
-import { WidgetProviderGallery } from "../content/SourceEditors";
 import enContent from "../locales/en/content.json";
 import esContent from "../locales/es/content.json";
 import ruContent from "../locales/ru/content.json";
@@ -46,9 +45,16 @@ vi.mock("../auth/AuthProvider", () => ({
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(any-hover: hover) and (any-pointer: fine)",
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
   HTMLDialogElement.prototype.showModal = function showModal() {
     this.open = true;
   };
@@ -164,7 +170,8 @@ describe("content library", () => {
     expect(select).toHaveBeenCalledWith(asset);
     expect(screen.queryByRole("list")).toBeNull();
     rerender(<AssetCollection items={[asset]} view="list" onSelect={select} />);
-    expect(screen.getByRole("list")).toBeInTheDocument();
+    expect(screen.getByRole("group")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit Welcome" })).toBeVisible();
   });
 
   it("renders a saved Widget snapshot instead of a live approximation", () => {
@@ -450,92 +457,6 @@ describe("content library", () => {
       screen.getByRole("button", { name: "Archive Welcome" }),
     ).toBeVisible();
   });
-
-  it("offers catalog-driven Widget entries", async () => {
-    const choose = vi.fn();
-    vi.spyOn(api, "contentDefinitions").mockResolvedValue({
-      revision: "1",
-      compilerVersion: "1",
-      fingerprint: "catalog",
-      widgets: [
-        {
-          id: "youtube",
-          version: 1,
-          name: "YouTube",
-          description: "Play a YouTube video or playlist.",
-          category: "Web and video",
-          icon: "youtube",
-          runtime: "web",
-          configurationSchema: {
-            fields: [{ key: "url", label: "Web address", control: "url" }],
-          },
-          defaultConfiguration: {},
-          presentationSchemaVersion: 1,
-          requiredCapabilities: {},
-          emptyStateBehavior: "placeholder",
-          legacyEditor: true,
-        },
-        {
-          id: "website",
-          version: 1,
-          name: "Website",
-          description: "Display an approved webpage.",
-          category: "Web and video",
-          icon: "globe",
-          runtime: "web",
-          configurationSchema: {
-            fields: [{ key: "url", label: "Web address", control: "url" }],
-          },
-          defaultConfiguration: {},
-          presentationSchemaVersion: 1,
-          requiredCapabilities: {},
-          emptyStateBehavior: "placeholder",
-          legacyEditor: true,
-        },
-        {
-          id: "espn",
-          version: 1,
-          name: "ESPN",
-          description: "Sports headlines and stories from ESPN.",
-          category: "News",
-          icon: "espn",
-          runtime: "native",
-          // The gallery lists only Widgets the one editor can author, and a
-          // native Widget does that by naming its component.
-          component: {
-            type: "tilecast.espn",
-            version: 1,
-            tagName: "tc-widget-espn",
-            entrypoint: "./runtime/index.ts",
-            configTemplate: {},
-            empty: "render",
-          },
-          configurationSchema: { fields: [] },
-          defaultConfiguration: {},
-          presentationSchemaVersion: 1,
-          requiredCapabilities: {},
-          emptyStateBehavior: "placeholder",
-        },
-      ],
-      dataSources: [],
-    });
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <WidgetProviderGallery onChoose={choose} onClose={vi.fn()} />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(await screen.findByRole("button", { name: /YouTube/ }));
-    expect(choose).toHaveBeenCalledWith("youtube");
-    expect(screen.getByText(/Display an approved webpage/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Website/ }));
-    expect(choose).toHaveBeenCalledWith("website");
-    fireEvent.click(screen.getByRole("button", { name: /ESPN/ }));
-    expect(choose).toHaveBeenCalledWith("espn");
-  });
 });
 
 describe("asset organization", () => {
@@ -754,7 +675,7 @@ describe("content organizer entry point", () => {
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Organize" }));
     const menu = await screen.findByRole("menu", {
-      name: "Organize",
+      name: "Content organization",
     });
     expect(
       within(menu).getByRole("menuitem", { name: "Create folder" }),
@@ -782,18 +703,22 @@ describe("content organizer entry point", () => {
 
     await user.click(screen.getByRole("button", { name: "Organize" }));
     const menu = await screen.findByRole("menu", {
-      name: "Organize",
+      name: "Content organization",
     });
     expect(
       within(menu).queryByRole("menuitem", { name: "Manage" }),
     ).not.toBeInTheDocument();
   });
 
-  it("renders a selection as a compact fixed action bar", () => {
+  it("renders a selection inside the workspace with a count badge", () => {
     renderOrganizer({ assetIds: ["asset-1", "asset-2"] });
 
     const bar = screen.getByRole("toolbar", { name: "2 selected" });
-    expect(bar.className).toContain("fixed");
+    expect(bar.className).not.toContain("fixed");
+    expect(within(bar).getByText("2 selected")).toHaveAttribute(
+      "data-slot",
+      "badge",
+    );
     expect(
       within(bar).getByRole("button", { name: "Select loaded" }),
     ).toBeInTheDocument();
@@ -820,15 +745,17 @@ describe("content organizer entry point", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers restore and permanent delete in archive mode", () => {
+  it("offers restore and permanent delete in archive mode", async () => {
+    const user = userEvent.setup();
     renderOrganizer({ assetIds: ["asset-1"], archiveMode: true });
 
     const bar = screen.getByRole("toolbar", { name: "1 selected" });
     expect(
       within(bar).getByRole("button", { name: "Restore" }),
     ).toBeInTheDocument();
+    await user.click(within(bar).getByRole("button", { name: "More" }));
     expect(
-      within(bar).getByRole("button", { name: "Delete permanently" }),
+      await screen.findByRole("menuitem", { name: "Delete permanently" }),
     ).toBeInTheDocument();
     expect(
       within(bar).queryByRole("button", { name: "Organize" }),

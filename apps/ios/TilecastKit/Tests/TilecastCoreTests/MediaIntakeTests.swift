@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import TilecastClient
 @testable import TilecastCore
 
 /// A picked item that writes its bytes into staging when it is materialized.
@@ -119,6 +120,23 @@ extension StubbedHTTPTests {
             #expect(bridge.isMediaIntakeAvailable?() == false)
         }
 
+        @Test func presentationSharesIntakeAndCannotStartWhileHidden() {
+            let secondary = StudioBridge(origin: serverOrigin, context: .presentation)
+            var visible: String?
+            coordinator.attachPresentation(bridge: secondary) { visible }
+            #expect(secondary.isMediaIntakeAvailable?() == false)
+            visible = "p-1"
+            #expect(secondary.isMediaIntakeAvailable?() == true)
+            #expect(secondary.onMediaIntake?(request()) == true)
+            #expect(coordinator.requestContext == .presentation)
+            #expect(bridge.isMediaIntakeAvailable?() == false)
+            visible = nil
+            coordinator.endPresentation(reportPartial: true)
+            #expect(coordinator.phase == .idle)
+            #expect(coordinator.requestContext == nil)
+            #expect(bridge.isMediaIntakeAvailable?() == true)
+        }
+
         // MARK: Transfer
 
         @Test func uploadsWhatWasChosenAndTellsStudioOnce() async throws {
@@ -136,6 +154,23 @@ extension StubbedHTTPTests {
             #expect(stagedEntries(staging).isEmpty, "no temporary copy outlives the upload")
             // The library is Studio's. Native code only shows the server's processing state.
             #expect(await waitUntil { coordinator.items.allSatisfy { $0.state == .completed } })
+        }
+
+        @Test func aNativeLibraryIntakeUploadsIntoItsFolderAndTellsBoth() async throws {
+            let folder = try #require(UUID(uuidString: "6f1d0a52-3b7c-4e9a-8d21-5c4b3a29e108"))
+            let finished = Locked<[Int]>([])
+            #expect(coordinator.beginNative(folderID: folder) { count in finished.mutate { $0.append(count) } })
+            #expect(coordinator.requestContext == .main, "the main shell's pickers present it")
+            #expect(coordinator.request?.folderID == folder)
+            let requestID = try #require(coordinator.request?.requestID)
+            #expect(requestID.hasPrefix("native-") && requestID == requestID.lowercased())
+            #expect(!coordinator.beginNative { _ in }, "one intake at a time")
+
+            coordinator.startTransfer([FixtureSource(name: "one.jpg")])
+            #expect(await waitUntil { coordinator.phase == .finished })
+            #expect(await waitUntil { finished.value == [1] })
+            // Studio, when loaded, refreshes its own media lists.
+            #expect(reports.value == [Report(requestID: requestID, outcome: .completed, count: 1)])
         }
 
         @Test func putsEveryFileInTheFolderStudioChose() async throws {
@@ -194,12 +229,12 @@ extension StubbedHTTPTests {
         // MARK: Ending early
 
         @Test func cancellingKeepsWhatArrivedCancelsTheRestAndCleansUp() async throws {
-            let gate = Gate()
+            upload.hold(session: 2)
             #expect(coordinator.begin(request()))
-            coordinator.startTransfer([FixtureSource(name: "one.jpg"), FixtureSource(name: "two.jpg", gate: gate)])
+            coordinator.startTransfer([FixtureSource(name: "one.jpg"), FixtureSource(name: "two.jpg")])
             #expect(await waitUntil { coordinator.items[0].isUploaded })
             coordinator.cancel()
-            gate.open()
+            upload.release()
             #expect(await waitUntil { coordinator.phase == .finished })
             #expect(coordinator.items[1].state == .cancelled)
             #expect(await waitUntil { reports.value.count == 1 })
@@ -220,14 +255,14 @@ extension StubbedHTTPTests {
         }
 
         @Test func closingTheSheetMidTransferEndsItOnceAndCleansUp() async throws {
-            let gate = Gate()
+            upload.hold(session: 2)
             #expect(coordinator.begin(request()))
-            coordinator.startTransfer([FixtureSource(name: "one.jpg"), FixtureSource(name: "two.jpg", gate: gate)])
+            coordinator.startTransfer([FixtureSource(name: "one.jpg"), FixtureSource(name: "two.jpg")])
             #expect(await waitUntil { coordinator.items[0].isUploaded })
             coordinator.dismiss()
             #expect(coordinator.phase == .idle)
             #expect(coordinator.items.isEmpty)
-            gate.open()
+            upload.release()
             try await Task.sleep(for: .milliseconds(200))
             #expect(reports.value == [Report(requestID: "mi-1", outcome: .partial, count: 1)], "the unwinding transfer reports nothing more")
             #expect(coordinator.phase == .idle)
@@ -259,12 +294,12 @@ extension StubbedHTTPTests {
         }
 
         @Test func aServerSwitchEndsTheIntakeWithoutAWordAndCleansUp() async throws {
-            let gate = Gate()
+            upload.hold(session: 2)
             #expect(coordinator.begin(request()))
-            coordinator.startTransfer([FixtureSource(name: "one.jpg"), FixtureSource(name: "two.jpg", gate: gate)])
+            coordinator.startTransfer([FixtureSource(name: "one.jpg"), FixtureSource(name: "two.jpg")])
             #expect(await waitUntil { coordinator.items[0].isUploaded })
             coordinator.detach()
-            gate.open()
+            upload.release()
             try await Task.sleep(for: .milliseconds(150))
             #expect(coordinator.phase == .idle)
             #expect(reports.value.isEmpty, "the page that asked belonged to the server that was left")
@@ -378,7 +413,7 @@ extension StubbedHTTPTests {
     func makeHost() -> StudioHost {
         StudioHost(
             directory: directory, dataStores: stores, identityClient: client, credentials: credentials,
-            applicationName: "TilecastTests", mediaIntake: MediaIntakeCoordinator(staging: staging)
+            serverNavigation: { _ in .unsupported }, applicationName: "TilecastTests", mediaIntake: MediaIntakeCoordinator(staging: staging)
         )
     }
 

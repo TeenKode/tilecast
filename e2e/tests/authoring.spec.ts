@@ -86,7 +86,7 @@ test("create a Layout, edit its canvas and persist the draft", async ({
     exact: true,
   });
   await dialog.getByLabel("Name", { exact: false }).fill("Browser layout");
-  await dialog.getByRole("button", { name: /Announcement/ }).click();
+  await dialog.getByRole("radio", { name: /Announcement/ }).click();
   await dialog
     .getByRole("button", { name: "Create layout", exact: true })
     .click();
@@ -465,6 +465,68 @@ test("author a typed Data Source and retrieve its saved rows", async ({
   );
 });
 
+for (const viewport of [
+  { width: 1100, height: 650 },
+  { width: 390, height: 700 },
+]) {
+  test(`settings save bar floats without scrolling at ${viewport.width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/settings/player/power");
+    const activeHours = page.getByRole("switch", {
+      name: "Active hours",
+      exact: true,
+    });
+    await activeHours.scrollIntoViewIfNeeded();
+    const save = page.getByRole("button", {
+      name: "Save changes",
+      exact: true,
+    });
+    await expect(save).toHaveCount(0);
+    const content = page.locator("#studio-content");
+    const initialScroll = await content.evaluate(
+      (element) => element.scrollTop,
+    );
+    await activeHours.click();
+    await expect(save).toBeInViewport({ ratio: 1 });
+    expect(await content.evaluate((element) => element.scrollTop)).toBe(
+      initialScroll,
+    );
+    await content.evaluate((element) => element.scrollBy(0, 180));
+    await expect(save).toBeInViewport({ ratio: 1 });
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(save).toHaveCount(0);
+  });
+}
+
+test("Studio chrome stays visible and restores the page scroll on Back", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 650 });
+  await page.goto("/settings/player/power");
+  const content = page.locator("#studio-content");
+  await expect(
+    page.getByRole("switch", { name: "Active hours", exact: true }),
+  ).toBeVisible();
+  await content.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  const previous = await content.evaluate((element) => element.scrollTop);
+  expect(previous).toBeGreaterThan(0);
+  await expect(
+    page.getByRole("button", { name: "Search Tilecast" }),
+  ).toBeInViewport();
+  await page.getByRole("link", { name: "Fleet", exact: true }).click();
+  await expect(page).toHaveURL(/\/screens$/);
+  expect(await content.evaluate((element) => element.scrollTop)).toBe(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/settings\/player\/power$/);
+  await expect
+    .poll(() => content.evaluate((element) => element.scrollTop))
+    .toBe(previous);
+});
+
 test("save organization settings and restore them with demo-reset", async ({
   page,
 }) => {
@@ -506,6 +568,59 @@ test("installed plugin content opens through Studio discovery", async ({
   await expect(
     page.getByRole("textbox", { name: "Name", exact: true }),
   ).toHaveValue("Lunch ends");
+});
+
+test("plugin screenshots respond to horizontal trackpad scrolling", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 650 });
+  await page.goto("/plugins/store/countdown_bar");
+  const gallery = page.getByRole("region", { name: "Screenshots" });
+  const viewport = gallery.locator('[data-slot="carousel-content"]');
+  const first = gallery.getByRole("group").first();
+  const previous = gallery.getByRole("button", { name: "Previous slide" });
+  const next = gallery.getByRole("button", { name: "Next slide" });
+  async function swipe(deltaX: number) {
+    for (let step = 0; step < 10; step++) {
+      await page.mouse.wheel(deltaX / 10, 0);
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          ),
+      );
+    }
+  }
+  await expect(next).toBeEnabled();
+  await expect(previous).toBeDisabled();
+  await viewport.hover();
+  const start = (await first.boundingBox())!;
+
+  await page.mouse.wheel(0, 150);
+  await expect
+    .poll(async () => (await first.boundingBox())!.y)
+    .toBeLessThan(start.y);
+  await expect(previous).toBeDisabled();
+  expect((await first.boundingBox())!.x).toBeCloseTo(start.x, 0);
+
+  await viewport.hover();
+  await swipe(450);
+  await expect(previous).toBeEnabled();
+  await expect
+    .poll(async () => (await first.boundingBox())!.x)
+    .toBeLessThan(start.x - 50);
+  await expect(viewport).not.toHaveClass(/is-wheel-dragging/);
+  await swipe(-450);
+  await expect(previous).toBeDisabled();
+  await expect
+    .poll(async () => (await first.boundingBox())!.x)
+    .toBeCloseTo(start.x, 0);
+  await expect(viewport).not.toHaveClass(/is-wheel-dragging/);
+
+  await first.getByRole("button").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(first.getByRole("button")).toBeFocused();
 });
 
 test("create, check, edit, and delete a schedule in the unified editor", async ({

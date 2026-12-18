@@ -11,15 +11,21 @@ import {
   ClipboardCheck,
   DatabaseBackup,
   DownloadCloud,
+  Gauge,
   Globe,
+  HardDrive,
+  HeartPulse,
   Image,
   KeyRound,
   Network,
   LifeBuoy,
+  Mail,
   MapPin,
+  PackageCheck,
   Palette,
   Play,
   Power,
+  Router,
   ShieldCheck,
   Siren,
   SlidersHorizontal,
@@ -53,12 +59,18 @@ export type SettingsSectionId =
   | "content-review"
   | "snapshots"
   | "system"
+  | "system-network"
+  | "system-updates"
+  | "system-storage"
+  | "system-performance"
+  | "system-email"
+  | "system-diagnostics"
   | "import-export"
   | "security"
   | "preferences"
   | "dependency-graph";
 export type SettingsNavigationGroupId =
-  "organization" | "content" | "players" | "operations" | "tools";
+  "organization" | "content" | "players" | "operations" | "system" | "tools";
 export type SettingsNavigationItem = {
   id: SettingsSectionId;
   /**
@@ -75,6 +87,8 @@ export type SettingsNavigationItem = {
    * account cannot see.
    */
   capabilities: readonly Capability[];
+  /** A native host may take a full-page screenshot of the section. */
+  fullPageCapture?: boolean;
 };
 export type SettingsNavigationGroup = {
   label: string;
@@ -89,6 +103,8 @@ const installationReaders: readonly Capability[] = [
   "screen.read",
 ];
 
+const systemManagers: readonly Capability[] = ["system.manage"];
+
 // Labels stay function arguments (never rendered text in this file) so the
 // display keys below are the only translation source.
 function item(
@@ -98,6 +114,9 @@ function item(
   capabilities: readonly Capability[] = installationReaders,
 ): SettingsNavigationItem {
   return { id, label, labelKey: `nav.items.${id}`, path, capabilities };
+}
+function capturable(entry: SettingsNavigationItem): SettingsNavigationItem {
+  return { ...entry, fullPageCapture: true };
 }
 function group(
   id: SettingsNavigationGroupId,
@@ -127,7 +146,9 @@ export const settingsNavigation: SettingsNavigationGroup[] = [
     item("reliability", "Reliability and kiosk", "player/reliability"),
     item("power", "Active hours and power", "player/power"),
     item("accessibility", "Accessibility control", "player/accessibility"),
-    item("player-updates", "Player updates", "player/updates"),
+    // Deployments and diagnostics are operational records a person may
+    // share as a full-page screenshot. They show no secret.
+    capturable(item("player-updates", "Player updates", "player/updates")),
     item(
       "presentation-networks",
       "Presentation Networks",
@@ -138,12 +159,34 @@ export const settingsNavigation: SettingsNavigationGroup[] = [
   group("operations", "Operations", [
     item("takeover", "Takeovers and commands", "operations/takeover"),
     item("retention", "Data retention", "operations/retention"),
-    item("backups", "Backup and restore", "operations/backups"),
     item("notifications", "Notifications", "operations/notifications"),
     item("snapshots", "Snapshot history", "snapshots"),
-    item("system", "System", "system"),
     item("integrations", "Integration tokens", "integrations"),
     item("import-export", "Import and export", "import-export"),
+  ]),
+  // The installation itself. Every page needs system.manage, which the
+  // Server also enforces; Backup and restore keeps its own boundary.
+  group("system", "System", [
+    item("system", "Overview", "system", systemManagers),
+    item("system-network", "Network", "system/network", systemManagers),
+    item("system-updates", "Updates", "system/updates", systemManagers),
+    item("system-storage", "Storage", "system/storage", systemManagers),
+    item(
+      "system-performance",
+      "Performance",
+      "system/performance",
+      systemManagers,
+    ),
+    item("backups", "Backup and restore", "operations/backups"),
+    item("system-email", "Email", "system/email", systemManagers),
+    capturable(
+      item(
+        "system-diagnostics",
+        "Diagnostics and repairs",
+        "system/diagnostics",
+        systemManagers,
+      ),
+    ),
   ]),
   group("tools", "System tools", [
     item("dependency-graph", "Dependency Explorer", "dependency-graph", [
@@ -275,9 +318,39 @@ export const sectionDetails: Record<
     descriptionKey: "nav.sections.notifications.description",
   },
   system: {
-    icon: Wrench,
+    icon: HeartPulse,
     titleKey: "nav.sections.system.title",
     descriptionKey: "nav.sections.system.description",
+  },
+  "system-network": {
+    icon: Router,
+    titleKey: "nav.sections.system-network.title",
+    descriptionKey: "nav.sections.system-network.description",
+  },
+  "system-updates": {
+    icon: PackageCheck,
+    titleKey: "nav.sections.system-updates.title",
+    descriptionKey: "nav.sections.system-updates.description",
+  },
+  "system-storage": {
+    icon: HardDrive,
+    titleKey: "nav.sections.system-storage.title",
+    descriptionKey: "nav.sections.system-storage.description",
+  },
+  "system-performance": {
+    icon: Gauge,
+    titleKey: "nav.sections.system-performance.title",
+    descriptionKey: "nav.sections.system-performance.description",
+  },
+  "system-email": {
+    icon: Mail,
+    titleKey: "nav.sections.system-email.title",
+    descriptionKey: "nav.sections.system-email.description",
+  },
+  "system-diagnostics": {
+    icon: Wrench,
+    titleKey: "nav.sections.system-diagnostics.title",
+    descriptionKey: "nav.sections.system-diagnostics.description",
   },
   "content-review": {
     icon: ClipboardCheck,

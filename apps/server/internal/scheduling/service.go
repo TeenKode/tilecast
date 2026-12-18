@@ -13,8 +13,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/tilecast/tilecast/apps/server/internal/coreevents"
 	"github.com/tilecast/tilecast/apps/server/internal/displaycontrol"
 	"github.com/tilecast/tilecast/apps/server/internal/ids"
+	"github.com/tilecast/tilecast/apps/server/internal/manifestchanges"
+	"github.com/tilecast/tilecast/apps/server/internal/settings"
 )
 
 var (
@@ -35,6 +38,9 @@ type OrganizationSettingsProvider interface {
 	OrganizationValues(context.Context) (map[string]any, error)
 }
 type Service struct {
+	events coreevents.Sink
+	// now dates schedule.changed@1. Tests replace it.
+	now                func() time.Time
 	db                 *pgxpool.Pool
 	notifier           Notifier
 	limits             Limits
@@ -43,7 +49,7 @@ type Service struct {
 }
 
 func NewService(db *pgxpool.Pool, n Notifier, l Limits) *Service {
-	return &Service{db: db, notifier: n, limits: l}
+	return &Service{db: db, notifier: n, limits: l, now: time.Now}
 }
 
 func (s *Service) SetPresentationReadiness(readiness PresentationReadiness) {
@@ -125,6 +131,26 @@ type Input struct {
 	Targets       []Target               `json:"targets"`
 }
 
+// groupSummarySelect and groupSummaryGroupBy frame the one summary read of
+// Display Groups: identity, presentation assignment, and member count.
+const groupSummarySelect = `SELECT g.id,g.name,g.description,g.display_mode,g.presentation_gateway_screen_id,a.playlist_id,p.name,a.layout_id,l.name,CASE WHEN a.layout_id IS NOT NULL THEN 'layout' WHEN a.playlist_id IS NOT NULL THEN 'playlist' END,g.playback_epoch,g.created_at,g.updated_at,count(m.screen_id) FROM screen_groups g LEFT JOIN screen_group_memberships m ON m.screen_group_id=g.id LEFT JOIN screen_group_playlist_assignments a ON a.screen_group_id=g.id LEFT JOIN playlists p ON p.id=a.playlist_id LEFT JOIN layouts l ON l.id=a.layout_id`
+
+const groupSummaryGroupBy = `GROUP BY g.id,g.display_mode,g.presentation_gateway_screen_id,a.playlist_id,p.name,a.layout_id,l.name`
+
+func scanGroupSummaries(rows pgx.Rows) ([]Group, error) {
+	items := []Group{}
+	for rows.Next() {
+		var g Group
+		if err := rows.Scan(&g.ID, &g.Name, &g.Description, &g.DisplayMode, &g.PresentationGatewayScreenID, &g.PlaylistID, &g.PlaylistName, &g.LayoutID, &g.LayoutName, &g.PresentationType, &g.PlaybackEpoch, &g.CreatedAt, &g.UpdatedAt, &g.MembershipCount); err != nil {
+			return nil, err
+		}
+		g.DisplayMode = normalizeDisplayMode(g.DisplayMode)
+		g.Screens = []GroupScreen{}
+		items = append(items, g)
+	}
+	return items, rows.Err()
+}
+
 func (s *Service) ListGroups(ctx context.Context, search string, page, size int) (GroupList, error) {
 	if page < 1 {
 		page = 1
@@ -137,22 +163,12 @@ func (s *Service) ListGroups(ctx context.Context, search string, page, size int)
 	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM screen_groups WHERE deleted_at IS NULL AND ($1='' OR name ILIKE '%'||$1||'%')`, strings.TrimSpace(search)).Scan(&out.Total); err != nil {
 		return out, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT g.id,g.name,g.description,g.display_mode,g.presentation_gateway_screen_id,a.playlist_id,p.name,a.layout_id,l.name,CASE WHEN a.layout_id IS NOT NULL THEN 'layout' WHEN a.playlist_id IS NOT NULL THEN 'playlist' END,g.playback_epoch,g.created_at,g.updated_at,count(m.screen_id) FROM screen_groups g LEFT JOIN screen_group_memberships m ON m.screen_group_id=g.id LEFT JOIN screen_group_playlist_assignments a ON a.screen_group_id=g.id LEFT JOIN playlists p ON p.id=a.playlist_id LEFT JOIN layouts l ON l.id=a.layout_id WHERE g.deleted_at IS NULL AND ($1='' OR g.name ILIKE '%'||$1||'%') GROUP BY g.id,g.display_mode,g.presentation_gateway_screen_id,a.playlist_id,p.name,a.layout_id,l.name ORDER BY lower(g.name),g.id LIMIT $2 OFFSET $3`, strings.TrimSpace(search), size, (page-1)*size)
+	rows, err := s.db.Query(ctx, groupSummarySelect+` WHERE g.deleted_at IS NULL AND ($1='' OR g.name ILIKE '%'||$1||'%') `+groupSummaryGroupBy+` ORDER BY lower(g.name),g.id LIMIT $2 OFFSET $3`, strings.TrimSpace(search), size, (page-1)*size)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
-	out.Items = []Group{}
-	for rows.Next() {
-		var g Group
-		if err = rows.Scan(&g.ID, &g.Name, &g.Description, &g.DisplayMode, &g.PresentationGatewayScreenID, &g.PlaylistID, &g.PlaylistName, &g.LayoutID, &g.LayoutName, &g.PresentationType, &g.PlaybackEpoch, &g.CreatedAt, &g.UpdatedAt, &g.MembershipCount); err != nil {
-			return out, err
-		}
-		g.DisplayMode = normalizeDisplayMode(g.DisplayMode)
-		g.Screens = []GroupScreen{}
-		out.Items = append(out.Items, g)
-	}
-	if err = rows.Err(); err != nil {
+	if out.Items, err = scanGroupSummaries(rows); err != nil {
 		return out, err
 	}
 	rows.Close()
@@ -261,6 +277,9 @@ func (s *Service) DeleteGroup(ctx context.Context, id, user uuid.UUID) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := settings.LockPolicyWrites(ctx, tx); err != nil {
+		return err
+	}
 	notes, err := bumpGroupScreens(ctx, tx, id, "screen_group.deleted")
 	if err != nil {
 		return err
@@ -273,7 +292,7 @@ func (s *Service) DeleteGroup(ctx context.Context, id, user uuid.UUID) error {
 		return ErrNotFound
 	}
 	for _, n := range notes {
-		if err = restoreScreenSnapshot(ctx, tx, id, n.id, user); err != nil {
+		if _, err = s.restoreScreenSnapshot(ctx, tx, id, n.id, user); err != nil {
 			return err
 		}
 	}
@@ -296,7 +315,34 @@ func (s *Service) DeleteGroup(ctx context.Context, id, user uuid.UUID) error {
 	// Schedules and Quick Presents that targeted the group can no longer reach
 	// any screen. Disable the schedules and stop the sessions, so the lists do
 	// not show them as active and their Stop action does not fail later.
-	if _, err = tx.Exec(ctx, `UPDATE schedules SET enabled=FALSE,updated_at=now() WHERE deleted_at IS NULL AND enabled AND id IN (SELECT schedule_id FROM schedule_targets WHERE target_type='group' AND screen_group_id=$1)`, id); err != nil {
+	// A schedule that still targets a screen or a location, as a member's own
+	// schedule does once its snapshot is restored, keeps running; it only loses
+	// the group target.
+	rows, err := tx.Query(ctx, `UPDATE schedules SET enabled=FALSE,updated_at=now() WHERE deleted_at IS NULL AND enabled
+		AND id IN (SELECT schedule_id FROM schedule_targets WHERE target_type='group' AND screen_group_id=$1)
+		AND NOT EXISTS (SELECT 1 FROM schedule_targets o WHERE o.schedule_id=schedules.id AND (o.target_type<>'group' OR EXISTS (SELECT 1 FROM screen_groups g WHERE g.id=o.screen_group_id AND g.deleted_at IS NULL)))
+		RETURNING id`, id)
+	if err != nil {
+		return err
+	}
+	disabled, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	rows, err = tx.Query(ctx, `DELETE FROM schedule_targets t WHERE t.target_type='group' AND t.screen_group_id=$1
+		AND EXISTS (SELECT 1 FROM schedule_targets o WHERE o.schedule_id=t.schedule_id AND (o.target_type<>'group' OR EXISTS (SELECT 1 FROM screen_groups g WHERE g.id=o.screen_group_id AND g.deleted_at IS NULL)))
+		RETURNING t.schedule_id`, id)
+	if err != nil {
+		return err
+	}
+	untargeted, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	if err = s.emitRetargeted(ctx, tx, untargeted); err != nil {
+		return err
+	}
+	if err = s.EmitChangesInTx(ctx, tx, disabled, coreevents.ScheduleDisabled); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE presentation_overrides SET stopped_at=now() WHERE target_type='group' AND target_id=$1 AND stopped_at IS NULL`, id); err != nil {
@@ -320,7 +366,10 @@ func (s *Service) AddScreen(ctx context.Context, group, screen, user uuid.UUID) 
 		return err
 	}
 	defer tx.Rollback(ctx)
-	notes, configRevision, err := addScreenInTx(ctx, tx, group, screen, user)
+	if err := settings.LockPolicyWrites(ctx, tx); err != nil {
+		return err
+	}
+	notes, configRevision, err := s.addScreenInTx(ctx, tx, group, screen, user)
 	if err != nil {
 		return err
 	}
@@ -351,6 +400,9 @@ func (s *Service) CreateGroupWithScreens(ctx context.Context, user uuid.UUID, na
 		return Group{}, err
 	}
 	defer tx.Rollback(ctx)
+	if err := settings.LockPolicyWrites(ctx, tx); err != nil {
+		return Group{}, err
+	}
 	if err = authorize(ctx, tx); err != nil {
 		return Group{}, err
 	}
@@ -361,7 +413,7 @@ func (s *Service) CreateGroupWithScreens(ctx context.Context, user uuid.UUID, na
 	notes := []note{}
 	revisions := map[uuid.UUID]int64{}
 	for _, screen := range screens {
-		added, revision, err := addScreenInTx(ctx, tx, id, screen, user)
+		added, revision, err := s.addScreenInTx(ctx, tx, id, screen, user)
 		if err != nil {
 			return Group{}, err
 		}
@@ -385,7 +437,7 @@ func (s *Service) CreateGroupWithScreens(ctx context.Context, user uuid.UUID, na
 }
 
 // addScreenInTx is one membership addition inside tx.
-func addScreenInTx(ctx context.Context, tx pgx.Tx, group, screen, user uuid.UUID) ([]note, int64, error) {
+func (s *Service) addScreenInTx(ctx context.Context, tx pgx.Tx, group, screen, user uuid.UUID) ([]note, int64, error) {
 	// Take the screen lock before the group lock, as schedule writes do.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM screens WHERE id=$1 FOR UPDATE`, screen); err != nil {
 		return nil, 0, err
@@ -450,16 +502,31 @@ func addScreenInTx(ctx context.Context, tx pgx.Tx, group, screen, user uuid.UUID
 	if _, err = tx.Exec(ctx, `INSERT INTO screen_group_membership_snapshots(screen_id,playlist_id,layout_id,assigned_by,assigned_at) SELECT sc.id,a.playlist_id,a.layout_id,a.assigned_by,a.assigned_at FROM screens sc LEFT JOIN screen_playlist_assignments a ON a.screen_id=sc.id WHERE sc.id=$1`, screen); err != nil {
 		return nil, 0, err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO screen_group_membership_schedule_snapshots(screen_id,schedule_id) SELECT screen_id,schedule_id FROM schedule_targets WHERE target_type='screen' AND screen_id=$1`, screen); err != nil {
-		return nil, 0, err
-	}
 	if _, err = tx.Exec(ctx, `DELETE FROM screen_playlist_assignments WHERE screen_id=$1`, screen); err != nil {
 		return nil, 0, err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO schedule_targets(schedule_id,target_type,screen_group_id) SELECT schedule_id,'group',$1 FROM schedule_targets WHERE target_type='screen' AND screen_id=$2 ON CONFLICT(schedule_id,screen_group_id)DO NOTHING`, group, screen); err != nil {
+	// Record which group targets this join creates, so leaving removes only
+	// those and not a target the group already had.
+	addedRows, err := tx.Query(ctx, `INSERT INTO schedule_targets(schedule_id,target_type,screen_group_id) SELECT schedule_id,'group',$1 FROM schedule_targets WHERE target_type='screen' AND screen_id=$2 ON CONFLICT(schedule_id,screen_group_id)DO NOTHING RETURNING schedule_id`, group, screen)
+	if err != nil {
 		return nil, 0, err
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM schedule_targets WHERE target_type='screen' AND screen_id=$1`, screen); err != nil {
+	addedTargets, err := pgx.CollectRows(addedRows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, 0, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO screen_group_membership_schedule_snapshots(screen_id,schedule_id,added_group_target) SELECT screen_id,schedule_id,schedule_id=ANY($2::uuid[]) FROM schedule_targets WHERE target_type='screen' AND screen_id=$1`, screen, addedTargets); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.Query(ctx, `DELETE FROM schedule_targets WHERE target_type='screen' AND screen_id=$1 RETURNING schedule_id`, screen)
+	if err != nil {
+		return nil, 0, err
+	}
+	retargeted, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, 0, err
+	}
+	if err = s.emitRetargeted(ctx, tx, retargeted); err != nil {
 		return nil, 0, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE screen_groups SET playback_epoch=now(),updated_at=now() WHERE id=$1`, group); err != nil {
@@ -495,23 +562,77 @@ func addScreenInTx(ctx context.Context, tx pgx.Tx, group, screen, user uuid.UUID
 // and fall back to inheriting the group's playlist. A snapshotted playlist or
 // Layout deleted while the screen was a member is not restored: the screen's
 // own assignment no longer exists, and restoring it would break its manifest.
-func restoreScreenSnapshot(ctx context.Context, tx pgx.Tx, group, screen, user uuid.UUID) error {
+func (s *Service) restoreScreenSnapshot(ctx context.Context, tx pgx.Tx, group, screen, user uuid.UUID) ([]uuid.UUID, error) {
 	if _, err := tx.Exec(ctx, `INSERT INTO screen_playlist_assignments(id,screen_id,playlist_id,layout_id,assigned_by,assigned_at,updated_at) SELECT gen_random_uuid(),snap.screen_id,snap.playlist_id,snap.layout_id,COALESCE(snap.assigned_by,$2),COALESCE(snap.assigned_at,now()),now() FROM screen_group_membership_snapshots snap LEFT JOIN playlists p ON p.id=snap.playlist_id AND p.deleted_at IS NULL LEFT JOIN layouts l ON l.id=snap.layout_id AND l.deleted_at IS NULL WHERE snap.screen_id=$1 AND (snap.playlist_id IS NULL) <> (snap.layout_id IS NULL) AND (p.id IS NOT NULL OR l.id IS NOT NULL) ON CONFLICT(screen_id)DO UPDATE SET playlist_id=EXCLUDED.playlist_id,layout_id=EXCLUDED.layout_id,assigned_by=EXCLUDED.assigned_by,updated_at=now()`, screen, user); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO screen_playlist_assignments(id,screen_id,playlist_id,layout_id,assigned_by,assigned_at,updated_at) SELECT gen_random_uuid(),$2,a.playlist_id,a.layout_id,$3,now(),now() FROM screen_group_playlist_assignments a WHERE a.screen_group_id=$1 AND NOT EXISTS(SELECT 1 FROM screen_group_membership_snapshots WHERE screen_id=$2) ON CONFLICT(screen_id)DO UPDATE SET playlist_id=EXCLUDED.playlist_id,layout_id=EXCLUDED.layout_id,assigned_by=EXCLUDED.assigned_by,updated_at=now()`, group, screen, user); err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schedule_targets(schedule_id,target_type,screen_id) SELECT snap.schedule_id,'screen',snap.screen_id FROM screen_group_membership_schedule_snapshots snap JOIN schedules s ON s.id=snap.schedule_id AND s.deleted_at IS NULL WHERE snap.screen_id=$1 ON CONFLICT(schedule_id,screen_id)DO NOTHING`, screen); err != nil {
-		return err
+	rows, err := tx.Query(ctx, `INSERT INTO schedule_targets(schedule_id,target_type,screen_id) SELECT snap.schedule_id,'screen',snap.screen_id FROM screen_group_membership_schedule_snapshots snap JOIN schedules s ON s.id=snap.schedule_id AND s.deleted_at IS NULL WHERE snap.screen_id=$1 ON CONFLICT(schedule_id,screen_id)DO NOTHING RETURNING schedule_id`, screen)
+	if err != nil {
+		return nil, err
+	}
+	restored, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, err
+	}
+	removed, err := s.releaseGroupTargets(ctx, tx, group, screen)
+	if err != nil {
+		return nil, err
+	}
+	// A schedule that regains the screen target and loses the group target is
+	// one change to its targets, so it is announced once.
+	if err := s.emitRetargeted(ctx, tx, union(restored, removed)); err != nil {
+		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM screen_group_membership_snapshots WHERE screen_id=$1`, screen); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM screen_group_membership_schedule_snapshots WHERE screen_id=$1`, screen); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return removed, nil
+}
+
+// releaseGroupTargets removes the group targets that screen's join created.
+// When another member joined with the same schedule, that member takes over
+// the record instead, so the schedule stays on the group until the last
+// member that brought it leaves. It returns the schedules that lost their
+// group target. The caller announces the change.
+func (s *Service) releaseGroupTargets(ctx context.Context, tx pgx.Tx, group, screen uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `SELECT schedule_id FROM screen_group_membership_schedule_snapshots WHERE screen_id=$1 AND added_group_target`, screen)
+	if err != nil {
+		return nil, err
+	}
+	owned, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil || len(owned) == 0 {
+		return nil, err
+	}
+	rows, err = tx.Query(ctx, `UPDATE screen_group_membership_schedule_snapshots snap SET added_group_target=TRUE
+		WHERE (snap.screen_id,snap.schedule_id) IN (
+			SELECT DISTINCT ON (o.schedule_id) o.screen_id,o.schedule_id
+			FROM screen_group_membership_schedule_snapshots o
+			JOIN screen_group_memberships m ON m.screen_id=o.screen_id AND m.screen_group_id=$2
+			WHERE o.screen_id<>$1 AND o.schedule_id=ANY($3::uuid[])
+			ORDER BY o.schedule_id,o.screen_id)
+		RETURNING snap.schedule_id`, screen, group, owned)
+	if err != nil {
+		return nil, err
+	}
+	handedOver, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, err
+	}
+	rows, err = tx.Query(ctx, `DELETE FROM schedule_targets WHERE target_type='group' AND screen_group_id=$1 AND schedule_id=ANY($2::uuid[]) AND NOT schedule_id=ANY($3::uuid[]) RETURNING schedule_id`, group, owned, handedOver)
+	if err != nil {
+		return nil, err
+	}
+	removed, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
 }
 
 func (s *Service) RemoveScreen(ctx context.Context, group, screen, user uuid.UUID) error {
@@ -520,7 +641,21 @@ func (s *Service) RemoveScreen(ctx context.Context, group, screen, user uuid.UUI
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err = restoreScreenSnapshot(ctx, tx, group, screen, user); err != nil {
+	if err := settings.LockPolicyWrites(ctx, tx); err != nil {
+		return err
+	}
+	released, err := s.restoreScreenSnapshot(ctx, tx, group, screen, user)
+	if err != nil {
+		return err
+	}
+	// A location schedule reaches the group through this screen. Find the
+	// remaining members before the membership ends.
+	var screenLocation *uuid.UUID
+	if err = tx.QueryRow(ctx, `SELECT location_id FROM screens WHERE id=$1`, screen).Scan(&screenLocation); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	locationPeers, err := manifestchanges.LocationSchedulePeers(ctx, tx, screen, screenLocation)
+	if err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `DELETE FROM screen_group_memberships WHERE screen_group_id=$1 AND screen_id=$2`, group, screen)
@@ -536,7 +671,20 @@ func (s *Service) RemoveScreen(ctx context.Context, group, screen, user uuid.UUI
 	if _, err = tx.Exec(ctx, `UPDATE screen_groups SET presentation_gateway_screen_id=NULL,updated_at=now() WHERE id=$1 AND presentation_gateway_screen_id=$2`, group, screen); err != nil {
 		return err
 	}
-	notes, err := bumpScreens(ctx, tx, []uuid.UUID{screen}, "screen_group.membership_changed")
+	affected := append([]uuid.UUID{screen}, locationPeers...)
+	if len(released) > 0 {
+		// The remaining members lose the schedules the departing screen brought.
+		rows, err := tx.Query(ctx, `SELECT screen_id FROM screen_group_memberships WHERE screen_group_id=$1`, group)
+		if err != nil {
+			return err
+		}
+		remaining, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil {
+			return err
+		}
+		affected = union(affected, remaining)
+	}
+	notes, err := bumpScreens(ctx, tx, affected, "screen_group.membership_changed")
 	if err != nil {
 		return err
 	}
@@ -623,8 +771,11 @@ func (s *Service) validateInputFor(ctx context.Context, in Input, platformCheck 
 	}
 	seen := map[string]bool{}
 	for _, t := range in.Targets {
-		if t.Type != "screen" && t.Type != "group" {
+		if t.Type != "screen" && t.Type != "group" && t.Type != "location" {
 			return errors.New("target type is invalid")
+		}
+		if t.Type == "location" && in.DisplayAction != nil {
+			return errors.New("display-control schedules can target screens and Display Groups, not locations")
 		}
 		k := t.Type + t.ID.String()
 		if seen[k] {
@@ -635,6 +786,8 @@ func (s *Service) validateInputFor(ctx context.Context, in Input, platformCheck 
 		var targetErr error
 		if t.Type == "screen" {
 			targetErr = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM screens sc JOIN organization_settings o ON o.id=sc.organization_id AND o.singleton WHERE sc.id=$1 AND sc.archived_at IS NULL)`, t.ID).Scan(&targetOK)
+		} else if t.Type == "location" {
+			targetErr = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM locations l JOIN organization_settings o ON o.id=l.organization_id AND o.singleton WHERE l.id=$1)`, t.ID).Scan(&targetOK)
 		} else {
 			targetErr = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM screen_groups g JOIN organization_settings o ON o.id=g.organization_id AND o.singleton WHERE g.id=$1 AND g.deleted_at IS NULL)`, t.ID).Scan(&targetOK)
 		}
@@ -760,13 +913,6 @@ func (s *Service) Create(ctx context.Context, user uuid.UUID, in Input) (Record,
 	if err := s.validateInput(ctx, in); err != nil {
 		return Record{}, err
 	}
-	var count int
-	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM schedules WHERE deleted_at IS NULL`).Scan(&count); err != nil {
-		return Record{}, err
-	}
-	if count >= s.limits.MaxSchedules {
-		return Record{}, ErrLimit
-	}
 	id := ids.New(ctx)
 	if err := s.write(ctx, id, user, in, true); err != nil {
 		return Record{}, err
@@ -833,6 +979,20 @@ func (s *Service) write(ctx context.Context, id, user uuid.UUID, in Input, creat
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if create {
+		// The limit check and the insert share this lock, so concurrent
+		// creations cannot each see room for one more schedule.
+		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('tilecast.schedules.create', 0))`); err != nil {
+			return err
+		}
+		var count int
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM schedules WHERE deleted_at IS NULL`).Scan(&count); err != nil {
+			return err
+		}
+		if count >= s.limits.MaxSchedules {
+			return ErrLimit
+		}
+	}
 	// Lock each screen target, then normalize under that lock. A membership
 	// change locks the same screen row, so a screen that joins a group after
 	// the pre-check is stored as its group target, not as a screen-only target.
@@ -871,9 +1031,33 @@ func (s *Service) write(ctx context.Context, id, user uuid.UUID, in Input, creat
 			}
 		}
 	}
+	if in.PlaylistID != uuid.Nil {
+		var live bool
+		if err = tx.QueryRow(ctx, `SELECT TRUE FROM playlists WHERE id=$1 AND deleted_at IS NULL FOR SHARE`, in.PlaylistID).Scan(&live); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+	}
+	if in.LayoutID != nil {
+		// A Layout deletion locks the row and counts its uses, so this schedule
+		// either commits first and blocks the deletion, or sees it deleted.
+		var live bool
+		if err = tx.QueryRow(ctx, `SELECT TRUE FROM layouts WHERE id=$1 AND deleted_at IS NULL AND published_revision_id IS NOT NULL FOR SHARE`, in.LayoutID).Scan(&live); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+	}
 	old, err := affectedForSchedule(ctx, tx, id)
 	if err != nil {
 		return err
+	}
+	var before scheduleSnapshot
+	if !create {
+		if before, err = snapshotSchedule(ctx, tx, id); err != nil {
+			return err
+		}
 	}
 	if create {
 		_, err = tx.Exec(ctx, `INSERT INTO schedules(id,organization_id,name,description,playlist_id,layout_id,display_action,type,timezone,priority,enabled,start_date,end_date,one_time_start,one_time_end,daily_start,daily_end,days_of_week,created_by)SELECT $1,id,$2,$3,NULLIF($4,$19::uuid),$5,$6::jsonb,$7,$8,$9,$10,$11::date,$12::date,$13,$14,$15::time,$16::time,COALESCE($17::smallint[],'{}'::smallint[]),$18 FROM organization_settings WHERE singleton`, id, strings.TrimSpace(in.Name), in.Description, in.PlaylistID, in.LayoutID, displayActionJSON(in.DisplayAction), in.Type, in.Timezone, in.Priority, in.Enabled, in.StartDate, in.EndDate, in.OneTimeStart, in.OneTimeEnd, in.DailyStart, in.DailyEnd, in.DaysOfWeek, user, uuid.Nil)
@@ -887,6 +1071,22 @@ func (s *Service) write(ctx context.Context, id, user uuid.UUID, in Input, creat
 	if err != nil {
 		return err
 	}
+	// Ownership belongs only to an inherited group target that survives this
+	// edit. Dropping and explicitly re-adding a target must not restore ownership.
+	groupTargets := []uuid.UUID{}
+	for _, target := range in.Targets {
+		if target.Type == "group" {
+			groupTargets = append(groupTargets, target.ID)
+		}
+	}
+	if _, err = tx.Exec(ctx, `UPDATE screen_group_membership_schedule_snapshots snap SET added_group_target=FALSE
+		FROM screen_group_memberships m
+		WHERE snap.screen_id=m.screen_id AND snap.schedule_id=$1 AND snap.added_group_target
+		AND (NOT (m.screen_group_id=ANY($2::uuid[])) OR NOT EXISTS (
+			SELECT 1 FROM schedule_targets t WHERE t.schedule_id=snap.schedule_id
+			AND t.target_type='group' AND t.screen_group_id=m.screen_group_id))`, id, groupTargets); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(ctx, `DELETE FROM schedule_targets WHERE schedule_id=$1`, id); err != nil {
 		return err
 	}
@@ -894,6 +1094,8 @@ func (s *Service) write(ctx context.Context, id, user uuid.UUID, in Input, creat
 		var tag pgconn.CommandTag
 		if t.Type == "screen" {
 			tag, err = tx.Exec(ctx, `INSERT INTO schedule_targets(schedule_id,target_type,screen_id)SELECT $1,'screen',sc.id FROM screens sc JOIN schedules s ON s.id=$1 AND s.organization_id=sc.organization_id WHERE sc.id=$2 AND sc.archived_at IS NULL`, id, t.ID)
+		} else if t.Type == "location" {
+			tag, err = tx.Exec(ctx, `INSERT INTO schedule_targets(schedule_id,target_type,location_id)SELECT $1,'location',l.id FROM locations l JOIN schedules s ON s.id=$1 AND s.organization_id=l.organization_id WHERE l.id=$2`, id, t.ID)
 		} else {
 			tag, err = tx.Exec(ctx, `INSERT INTO schedule_targets(schedule_id,target_type,screen_group_id)SELECT $1,'group',g.id FROM screen_groups g JOIN schedules s ON s.id=$1 AND s.organization_id=g.organization_id WHERE g.id=$2 AND g.deleted_at IS NULL`, id, t.ID)
 		}
@@ -909,6 +1111,18 @@ func (s *Service) write(ctx context.Context, id, user uuid.UUID, in Input, creat
 		return err
 	}
 	notes, err := bumpScreens(ctx, tx, union(old, now), "schedule.changed")
+	if err != nil {
+		return err
+	}
+	after, err := snapshotSchedule(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if create {
+		err = s.emitChange(ctx, tx, id, coreevents.ScheduleCreated, after.enabled, false)
+	} else if change, changed := before.change(after); changed {
+		err = s.emitChange(ctx, tx, id, change, after.enabled, before.targets != after.targets)
+	}
 	if err != nil {
 		return err
 	}
@@ -944,6 +1158,9 @@ func (s *Service) Delete(ctx context.Context, id, user uuid.UUID) error {
 	if err != nil {
 		return err
 	}
+	if err = s.emitChange(ctx, tx, id, coreevents.ScheduleDeleted, false, false); err != nil {
+		return err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
@@ -961,6 +1178,12 @@ func (s *Service) SetEnabled(ctx context.Context, id, user uuid.UUID, enabled bo
 	if err != nil {
 		return Record{}, err
 	}
+	var previous bool
+	if err := tx.QueryRow(ctx, `SELECT enabled FROM schedules WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&previous); errors.Is(err, pgx.ErrNoRows) {
+		return Record{}, ErrNotFound
+	} else if err != nil {
+		return Record{}, err
+	}
 	tag, err := tx.Exec(ctx, `UPDATE schedules SET enabled=$2,updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, id, enabled)
 	if err != nil {
 		return Record{}, err
@@ -971,6 +1194,15 @@ func (s *Service) SetEnabled(ctx context.Context, id, user uuid.UUID, enabled bo
 	notes, err := bumpScreens(ctx, tx, ids, "schedule.enabled_changed")
 	if err != nil {
 		return Record{}, err
+	}
+	if previous != enabled {
+		change := coreevents.ScheduleDisabled
+		if enabled {
+			change = coreevents.ScheduleEnabled
+		}
+		if err = s.emitChange(ctx, tx, id, change, enabled, false); err != nil {
+			return Record{}, err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return Record{}, err
@@ -1140,7 +1372,7 @@ func (s *Service) List(ctx context.Context, filter ListFilter, page, size int) (
 	return out, rows.Err()
 }
 func (s *Service) targets(ctx context.Context, id uuid.UUID) ([]Target, error) {
-	rows, err := s.db.Query(ctx, `SELECT t.target_type,COALESCE(t.screen_id,t.screen_group_id),COALESCE(sc.name,g.name) FROM schedule_targets t LEFT JOIN screens sc ON sc.id=t.screen_id LEFT JOIN screen_groups g ON g.id=t.screen_group_id WHERE t.schedule_id=$1 ORDER BY t.target_type,COALESCE(sc.name,g.name),COALESCE(t.screen_id,t.screen_group_id)`, id)
+	rows, err := s.db.Query(ctx, `SELECT t.target_type,COALESCE(t.screen_id,t.screen_group_id,t.location_id),COALESCE(sc.name,g.name,l.name) FROM schedule_targets t LEFT JOIN screens sc ON sc.id=t.screen_id LEFT JOIN screen_groups g ON g.id=t.screen_group_id LEFT JOIN locations l ON l.id=t.location_id WHERE t.schedule_id=$1 ORDER BY t.target_type,COALESCE(sc.name,g.name,l.name),COALESCE(t.screen_id,t.screen_group_id,t.location_id)`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1171,7 +1403,7 @@ type scheduleQuery interface {
 }
 
 func (s *Service) relevant(ctx context.Context, q scheduleQuery, screen uuid.UUID, includeDisabled bool) ([]Record, error) {
-	rows, err := q.Query(ctx, recordSelect+` WHERE s.deleted_at IS NULL AND (s.enabled OR $2) AND EXISTS(SELECT 1 FROM schedule_targets t WHERE t.schedule_id=s.id AND (t.screen_id=$1 OR EXISTS(SELECT 1 FROM screen_group_memberships m WHERE m.screen_group_id=t.screen_group_id AND m.screen_id=$1))) ORDER BY s.id`, screen, includeDisabled)
+	rows, err := q.Query(ctx, recordSelect+` WHERE s.deleted_at IS NULL AND (s.enabled OR $2) AND EXISTS(SELECT 1 FROM schedule_target_screens t WHERE t.schedule_id=s.id AND t.screen_id=$1) ORDER BY s.id`, screen, includeDisabled)
 	if err != nil {
 		return nil, err
 	}
@@ -1192,7 +1424,7 @@ func (s *Service) relevant(ctx context.Context, q scheduleQuery, screen uuid.UUI
 	// query uses it; pool-backed readers previously masked this requirement.
 	for i := range out {
 		var direct bool
-		if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schedule_targets WHERE schedule_id=$1 AND screen_id=$2)`, out[i].ID, screen).Scan(&direct); err != nil {
+		if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schedule_target_screens WHERE schedule_id=$1 AND screen_id=$2 AND direct)`, out[i].ID, screen).Scan(&direct); err != nil {
 			return nil, err
 		}
 		if direct {
@@ -1214,6 +1446,13 @@ type Preview struct {
 }
 
 func (s *Service) Preview(ctx context.Context, screen uuid.UUID, at time.Time, proposed *Input) (Preview, error) {
+	return s.PreviewExcluding(ctx, screen, at, proposed, nil)
+}
+
+// PreviewExcluding is Preview with the saved schedules in exclude left out,
+// for a proposal that replaces them, so it never overlaps its own previous
+// version.
+func (s *Service) PreviewExcluding(ctx context.Context, screen uuid.UUID, at time.Time, proposed *Input, exclude []uuid.UUID) (Preview, error) {
 	var screenOK bool
 	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM screens sc JOIN organization_settings o ON o.id=sc.organization_id AND o.singleton WHERE sc.id=$1)`, screen).Scan(&screenOK); err != nil {
 		return Preview{}, err
@@ -1224,6 +1463,15 @@ func (s *Service) Preview(ctx context.Context, screen uuid.UUID, at time.Time, p
 	records, err := s.Relevant(ctx, screen)
 	if err != nil {
 		return Preview{}, err
+	}
+	if len(exclude) > 0 {
+		kept := records[:0]
+		for _, r := range records {
+			if !slices.Contains(exclude, r.ID) {
+				kept = append(kept, r)
+			}
+		}
+		records = kept
 	}
 	if proposed != nil {
 		normalized, normalizeErr := s.normalizeSyncGroupTargets(ctx, *proposed)
@@ -1250,14 +1498,36 @@ func (s *Service) Preview(ctx context.Context, screen uuid.UUID, at time.Time, p
 					specificity = 0
 				}
 			}
+			if t.Type == "location" {
+				// The same expansion as schedule_target_screens, so the draft
+				// reaches the screens its saved copy would.
+				var member bool
+				if err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM location_target_screens($1::uuid[]) WHERE screen_id=$2)`, []uuid.UUID{t.ID}, screen).Scan(&member); err != nil {
+					return Preview{}, err
+				}
+				if member && specificity < 0 {
+					specificity = 0
+				}
+			}
 		}
 		if specificity >= 0 {
 			records = append(records, Record{Schedule: Schedule{ID: uuid.Nil, PlaylistID: proposed.PlaylistID, LayoutID: proposed.LayoutID, DisplayAction: proposed.DisplayAction, Type: proposed.Type, Timezone: proposed.Timezone, Priority: proposed.Priority, Specificity: specificity, Enabled: proposed.Enabled, StartDate: proposed.StartDate, EndDate: proposed.EndDate, OneTimeStart: proposed.OneTimeStart, OneTimeEnd: proposed.OneTimeEnd, DailyStart: proposed.DailyStart, DailyEnd: proposed.DailyEnd, DaysOfWeek: proposed.DaysOfWeek}, Name: proposed.Name})
 		}
 	}
+	// The draft has no ID until it is saved, and a saved schedule can then
+	// sort either side of it. It ranks with the highest possible ID, as in
+	// preflight, so a full tie is never shown as a win the save may not get.
+	// The response still names the draft with the zero ID.
+	rankingID := func(id uuid.UUID) uuid.UUID {
+		if id == uuid.Nil {
+			return unsavedDraftID
+		}
+		return id
+	}
 	base := make([]Schedule, len(records))
 	for i := range records {
 		base[i] = records[i].Schedule
+		base[i].ID = rankingID(records[i].ID)
 	}
 	resolved := Resolve(at, base)
 	out := Preview{ScreenID: screen, At: at, Applicable: []Record{}, NextTransition: resolved.NextTransition, Conflicts: []string{}}
@@ -1268,7 +1538,7 @@ func (s *Service) Preview(ctx context.Context, screen uuid.UUID, at time.Time, p
 	}
 	for _, a := range resolved.Applicable {
 		for _, r := range records {
-			if r.ID == a.Schedule.ID {
+			if rankingID(r.ID) == a.Schedule.ID {
 				out.Applicable = append(out.Applicable, r)
 				break
 			}
@@ -1276,7 +1546,7 @@ func (s *Service) Preview(ctx context.Context, screen uuid.UUID, at time.Time, p
 	}
 	if resolved.Winner != nil {
 		for _, r := range records {
-			if r.ID == resolved.Winner.Schedule.ID {
+			if rankingID(r.ID) == resolved.Winner.Schedule.ID {
 				x := r
 				out.WinningSchedule = &x
 				out.WinningPlaylistID = &x.PlaylistID
@@ -1298,7 +1568,7 @@ type note struct {
 func affectedForSchedule(ctx context.Context, q interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }, id uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.Query(ctx, `SELECT DISTINCT x.screen_id FROM (SELECT t.screen_id FROM schedule_targets t WHERE t.schedule_id=$1 AND t.screen_id IS NOT NULL UNION SELECT m.screen_id FROM schedule_targets t JOIN screen_group_memberships m ON m.screen_group_id=t.screen_group_id WHERE t.schedule_id=$1)x`, id)
+	rows, err := q.Query(ctx, `SELECT DISTINCT screen_id FROM schedule_target_screens WHERE schedule_id=$1`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1379,7 +1649,11 @@ func (s *Service) ConfigFor(ctx context.Context) (int, int, int, error) {
 		return 0, 0, 0, err
 	}
 	if value := settingInt(values, "scheduling.prefetch_days", prefetch); value > 0 {
-		prefetch = value
+		// The deployment ceiling applies to inherited defaults and to
+		// overrides saved before a lower ceiling was configured.
+		if prefetch <= 0 || value < prefetch {
+			prefetch = value
+		}
 	}
 	if value := settingInt(values, "scheduling.activation_grace_seconds", grace); value > 0 {
 		grace = value
@@ -1388,4 +1662,67 @@ func (s *Service) ConfigFor(ctx context.Context) (int, int, int, error) {
 		clock = value
 	}
 	return prefetch, grace, clock, nil
+}
+
+// SetEvents wires the core event sink. schedule.changed@1 is emitted in the
+// transaction of each schedule mutation.
+func (s *Service) SetEvents(events coreevents.Sink) { s.events = events }
+
+// SetClock replaces the clock that dates schedule.changed@1.
+func (s *Service) SetClock(now func() time.Time) { s.now = now }
+
+func (s *Service) emitChange(ctx context.Context, tx pgx.Tx, id uuid.UUID, change string, _ bool, targetsChanged bool) error {
+	return coreevents.EmitSchedules(ctx, tx, s.events, change, targetsChanged, s.now(), id)
+}
+
+// emitRetargeted emits schedule.changed@1 for schedules whose screen
+// targets a sync group membership moved: a joining screen's targets move
+// to the group, and a leaving screen's targets come back.
+func (s *Service) emitRetargeted(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
+	return coreevents.EmitSchedules(ctx, tx, s.events, coreevents.ScheduleUpdated, true, s.now(), ids...)
+}
+
+// EmitChangesInTx emits schedule.changed@1 for schedules that another
+// owner changed in tx: a Campaign publication or archive, or a deleted
+// group that disables the schedules that targeted it.
+func (s *Service) EmitChangesInTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, change string) error {
+	if s == nil {
+		return nil
+	}
+	return coreevents.EmitSchedules(ctx, tx, s.events, change, false, s.now(), ids...)
+}
+
+// scheduleSnapshot is a schedule's stored definition and targets, without
+// its timestamps, for the before and after of one write.
+type scheduleSnapshot struct {
+	definition string
+	enabled    bool
+	targets    string
+}
+
+func snapshotSchedule(ctx context.Context, tx pgx.Tx, id uuid.UUID) (scheduleSnapshot, error) {
+	var snapshot scheduleSnapshot
+	err := tx.QueryRow(ctx, `SELECT (to_jsonb(s) - 'updated_at' - 'created_at' - 'enabled')::text, s.enabled,
+			COALESCE((SELECT string_agg(t.target_type||':'||COALESCE(t.screen_id,t.screen_group_id,t.location_id)::text, ',' ORDER BY t.target_type, COALESCE(t.screen_id,t.screen_group_id,t.location_id))
+				FROM schedule_targets t WHERE t.schedule_id=s.id),'')
+		FROM schedules s WHERE s.id=$1 FOR UPDATE`, id).Scan(&snapshot.definition, &snapshot.enabled, &snapshot.targets)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return snapshot, ErrNotFound
+	}
+	return snapshot, err
+}
+
+// change names the meaningful change between two snapshots: enabled or
+// disabled when only the switch moved, updated for anything else, and none
+// for a save that changed nothing.
+func (before scheduleSnapshot) change(after scheduleSnapshot) (string, bool) {
+	switch {
+	case before.definition == after.definition && before.targets == after.targets && before.enabled == after.enabled:
+		return "", false
+	case before.definition == after.definition && before.targets == after.targets && after.enabled:
+		return coreevents.ScheduleEnabled, true
+	case before.definition == after.definition && before.targets == after.targets:
+		return coreevents.ScheduleDisabled, true
+	}
+	return coreevents.ScheduleUpdated, true
 }

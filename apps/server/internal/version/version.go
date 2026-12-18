@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/tilecast/tilecast/apps/server/internal/updates"
 )
 
 // Release channels. Tilecast Server has three: Stable for normal self-hosted
@@ -76,24 +78,27 @@ func CurrentBuild() Build {
 	return Build{Version: Display(), Channel: Channel, Commit: Commit, Date: Date}
 }
 
-// releaseTagPattern accepts Stable, Beta and fork Dev tags. A fork Dev tag
-// uses the Beta channel. packages/player-contracts/fixtures/
-// release-versions.json is the corpus for which versions the unified release
-// accepts; scripts/release/release_version.py applies the same rule.
+// Fork development tags identify beta-channel artifacts. Keep upstream's
+// canonical digits, unified cutoff, bounds and slot ordering for every tag.
 var numberedDevPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-dev\.(?:[1-9]|[1-8][0-9]|9[0-8])$`)
-var releaseTagPattern = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(beta|dev)\.([1-9]|[1-8][0-9]|9[0-8]))?$`)
+
+// ParseReleaseTag then applies the release version rule of updates.VersionCode,
+// so it accepts exactly the tags scripts/release/release_version.py accepts.
+// packages/player-contracts/fixtures/release-versions.json is the corpus for
+// which versions the unified release accepts.
+var releaseTagPattern = regexp.MustCompile(`^v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:beta|dev)\.[1-9][0-9]?)?)$`)
 
 // ParseReleaseTag validates a coordinated release tag and returns its version
 // and channel. Keep it in step with the tag check in
-// .github/workflows/release.yml.
+// .github/workflows/release.yml (release_version.py tag).
 func ParseReleaseTag(tag string) (versionName, channel string, err error) {
 	matches := releaseTagPattern.FindStringSubmatch(tag)
 	if matches == nil {
-		return "", "", fmt.Errorf("release tag must use v<major>.<minor>.<patch> or a beta.<n>/dev.<n> suffix with n in 1..98")
+		return "", "", fmt.Errorf("release tag must use v<major>.<minor>.<patch> or a beta.<n>/dev.<n> suffix without leading zeros")
 	}
-	versionName = fmt.Sprintf("%s.%s.%s", matches[1], matches[2], matches[3])
-	if matches[4] == "" {
-		return versionName, ChannelStable, nil
+	versionName = matches[1]
+	if _, ok := updates.VersionCode(versionName); !ok || !updates.IsUnifiedVersion(versionName) {
+		return "", "", fmt.Errorf("%s is not a coordinated release version: it must be 0.26.0 or later, with a prerelease number from 1 to 98, and below 21.0.0", tag)
 	}
-	return versionName + "-" + matches[4] + "." + matches[5], ChannelBeta, nil
+	return versionName, updates.VersionChannel(versionName), nil
 }

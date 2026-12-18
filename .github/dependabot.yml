@@ -21,10 +21,38 @@ updates:
       # minor/patch updates. Bump the major deliberately in its own PR.
       - dependency-name: "electron"
         update-types: ["version-update:semver-major"]
+      # Astro check and the presentation-model AST boundary test still
+      # require the TypeScript 6 compiler API. Upgrade deliberately once both
+      # support the native compiler.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
-  # Go server
+  # Standalone Cloudflare Workers (not part of the root npm workspace).
+  - package-ecosystem: "npm"
+    directories:
+      - "/apps/mosaic"
+      - "/apps/setup-relay"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/New_York"
+    groups:
+      worker-dependencies:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+
+  # Go modules with external dependencies.
   - package-ecosystem: "gomod"
-    directory: "/apps/server"
+    directories:
+      - "/apps/server"
+      - "/apps/cli"
+      - "/packages/api-client"
+      - "/packages/plugin-sdk/go"
+      - "/plugins"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -32,6 +60,60 @@ updates:
       timezone: "America/New_York"
     groups:
       go-dependencies:
+        patterns:
+          - "*"
+
+  # Shared native Player, Edge, Windows, macOS, and Android Rust workspace.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/New_York"
+    groups:
+      # Match the Windows stack before the general Rust group.
+      windows-dependencies:
+        patterns:
+          - "windows"
+          - "windows-*"
+          - "webview2-com*"
+      rust-dependencies:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Cargo treats 0.x minor bumps as potentially breaking. Keep these
+      # interdependent bindings on their compatible release lines until a
+      # coordinated Windows migration. Patch and security updates remain eligible.
+      - dependency-name: "windows"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "windows-core"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "windows-collections"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "webview2-com"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # The Android Gradle verification metadata must be refreshed alongside
+      # native verifier upgrades; keep that coordinated in a separate PR.
+      - dependency-name: "rustls-platform-verifier"
+
+  # iOS and iPadOS Studio host.
+  - package-ecosystem: "swift"
+    directory: "/apps/ios/TilecastKit"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/New_York"
+    groups:
+      swift-dependencies:
         patterns:
           - "*"
 
@@ -56,6 +138,22 @@ updates:
       # the extractor supports the newer Kotlin, and bump deliberately.
       - dependency-name: "org.jetbrains.kotlin.plugin.compose"
       - dependency-name: "org.jetbrains.kotlin.plugin.serialization"
+      # Newer versions raise the minimum supported Android API to 24.
+      - dependency-name: "androidx.work:work-runtime-ktx"
+        versions: [">= 2.12"]
+      - dependency-name: "androidx.webkit:webkit"
+        versions: [">= 1.16"]
+      # Compose BOM 2026.11 brings material3-ripple 1.5 (minSdk 24) and needs
+      # compileSdk 37.1.
+      - dependency-name: "androidx.compose:compose-bom"
+        versions: [">= 2026.11"]
+      # The instrumented tests build a legacy Room database fixture. WorkManager
+      # brings Room to the app runtime (2.7.0 for work-runtime 2.11), and
+      # Gradle's consistent resolution keeps the test classpath on that same
+      # version, so a newer Room here fails to resolve. Bump with WorkManager.
+      - dependency-name: "androidx.room:room-runtime"
+      - dependency-name: "androidx.room:room-ktx"
+      - dependency-name: "androidx.room:room-compiler"
 
   # Server container base images
   - package-ecosystem: "docker"

@@ -1,9 +1,5 @@
 // Package snapshots keeps a bounded history of what screens actually showed.
 //
-// Live preview answers "what is on that screen now" and forgets. This answers
-// "what was on it at 10:14", which is the question asked after somebody reports
-// a wrong board, or over a break when nobody is in the building.
-//
 // Snapshots are captured from the Player render surface.
 package snapshots
 
@@ -91,6 +87,16 @@ func (s *Service) Record(ctx context.Context, screenID uuid.UUID, upload preview
 // RecordManual stores a frame produced by somebody pressing a button.
 func (s *Service) RecordManual(ctx context.Context, screenID uuid.UUID, upload previews.Upload) {
 	s.record(ctx, screenID, upload, "manual")
+}
+
+// RecordTriggered preserves whether the preview capture was operator-requested
+// or part of ordinary scheduled/background preview activity.
+func (s *Service) RecordTriggered(ctx context.Context, screenID uuid.UUID, upload previews.Upload, trigger previews.CaptureTrigger) {
+	if trigger == previews.CaptureTriggerManual {
+		s.RecordManual(ctx, screenID, upload)
+		return
+	}
+	s.Record(ctx, screenID, upload)
 }
 
 func (s *Service) record(ctx context.Context, screenID uuid.UUID, upload previews.Upload, trigger string) {

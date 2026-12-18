@@ -1,0 +1,16 @@
+---
+title: "Tilecast 1.3.1"
+description: "AirPlay testing on Edge and higher-resolution live previews."
+publishedAt: 2026-11-16T14:36:51Z
+historical: true
+category: release
+version: "1.3.1"
+---
+
+Turn on the Beta option in Studio to try experimental AirPlay on an individual Edge screen.
+
+Watch Live can negotiate H.264 video up to 720p at 30 frames per second. The actual stream depends on the Player and the connection. We've also corrected the panel geometry used for Span video walls.
+
+[Original release notes and downloads](https://github.com/gbyo/tilecast/releases/tag/v1.3.1).
+
+[Detailed changelog](/changelog/1.3.1/).

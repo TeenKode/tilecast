@@ -30,7 +30,7 @@ pub const PRODUCT: &str = "tilecast-edge";
 pub const SBOM_PATH: &str = "share/doc/tilecast-edge/sbom.cdx.json";
 
 pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-pub const MAX_SIGNATURE_BYTES: u64 = 1024;
+pub const MAX_SIGNATURE_BYTES: u64 = player_release::MAX_SIGNATURE_BYTES as u64;
 pub const MAX_FILES: usize = 8192;
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -79,6 +79,18 @@ pub const REQUIRED_UNITS: &[&str] = &[
 pub const MAX_SYSTEM_FILE_BYTES: u64 = 256 * 1024;
 pub const SYSTEM_UNITS_DIR: &str = "packaging/systemd";
 pub const USER_UNITS_DIR: &str = "packaging/systemd-user";
+pub(crate) const DESKTOP_UNITS_DIR: &str = "share/tilecast/desktop";
+pub(crate) const DESKTOP_UNITS: &[&str] = &[
+    "share/tilecast/desktop/tilecast-renderer.service",
+    "share/tilecast/desktop/tilecast-renderer.socket",
+    "share/tilecast/desktop/tilecast-wayland-connector.service",
+];
+pub(crate) const DESKTOP_PROBE_DIR: &str = "share/tilecast/desktop-probe";
+pub(crate) const DESKTOP_PROBE_UNITS: &[&str] = &[
+    "share/tilecast/desktop-probe/tilecast-renderer-wayland-probe.service",
+    "share/tilecast/desktop-probe/tilecast-renderer-wayland-probe.socket",
+];
+pub(crate) const DESKTOP_CONNECTOR: &str = "bin/tilecast-wayland-connector";
 
 fn valid_unit_name(name: &str) -> bool {
     let Some((stem, kind)) = name.rsplit_once('.') else { return false };
@@ -90,11 +102,40 @@ fn valid_unit_name(name: &str) -> bool {
         && matches!(kind, "service" | "socket" | "path" | "timer" | "target")
 }
 
+#[cfg(feature = "install")]
+pub(crate) fn is_packaged_system_file(path: &str) -> bool {
+    path.starts_with("packaging/") || is_desktop_unit_path(path)
+}
+
+fn is_desktop_unit_path(path: &str) -> bool {
+    [DESKTOP_UNITS_DIR, DESKTOP_PROBE_DIR]
+        .iter()
+        .any(|dir| path.strip_prefix(dir).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+}
+
 fn validate_system_file(file: &ReleaseFile) -> Result<(), ReleaseError> {
+    if is_desktop_unit_path(&file.path) {
+        if !(DESKTOP_UNITS.contains(&file.path.as_str()) || DESKTOP_PROBE_UNITS.contains(&file.path.as_str()))
+            || file.size > MAX_SYSTEM_FILE_BYTES
+            || file.mode != "0644"
+        {
+            return Err(ReleaseError::Invalid("invalid packaged desktop unit"));
+        }
+        return Ok(());
+    }
     let Some(path) = file.path.strip_prefix("packaging/") else {
         return if file.path == "packaging" { Err(ReleaseError::Invalid("invalid system file path")) } else { Ok(()) };
     };
     let valid = match path.split_once('/') {
+        Some(
+            (
+                "systemd",
+                "tilecast-renderer.socket"
+                | "tilecast-renderer-wayland-probe.service"
+                | "tilecast-renderer-wayland-probe.socket",
+            )
+            | ("systemd-user", "tilecast-wayland-connector.service"),
+        ) => false,
         Some(("systemd" | "systemd-user", name)) => valid_unit_name(name),
         _ => matches!(
             path,
@@ -124,6 +165,8 @@ pub enum ReleaseError {
     BadKey,
     #[error("the release manifest is invalid: {0}")]
     Invalid(&'static str),
+    #[error("the desktop installation profile is invalid: {0}")]
+    DesktopProfile(&'static str),
     #[error("this release is for {0}, not this machine")]
     WrongArchitecture(String),
     #[error("release file {0} is missing, linked or the wrong size")]
@@ -151,6 +194,7 @@ impl ReleaseError {
             Self::BadSignature => "release_signature_invalid",
             Self::BadKey => "release_key_invalid",
             Self::Invalid(_) => "release_manifest_invalid",
+            Self::DesktopProfile(_) => "desktop_profile_invalid",
             Self::WrongArchitecture(_) => "release_wrong_architecture",
             Self::FileUnavailable(_) => "release_file_unavailable",
             Self::DigestMismatch(_) => "release_digest_mismatch",
@@ -245,14 +289,13 @@ pub fn decode_key(text: &str) -> Result<[u8; 32], ReleaseError> {
         .ok_or(ReleaseError::BadKey)
 }
 
-/// Verifies a base64 detached Ed25519 signature over `bytes`.
-pub fn verify_signature(bytes: &[u8], signature_text: &[u8], key: &[u8; 32]) -> Result<(), ReleaseError> {
-    let signature = base64::engine::general_purpose::STANDARD
-        .decode(String::from_utf8_lossy(signature_text).trim())
-        .map_err(|_| ReleaseError::MissingSignature)?;
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
-        .verify(bytes, &signature)
-        .map_err(|_| ReleaseError::BadSignature)
+/// Verifies the detached signature required by the pinned version policy.
+pub fn verify_signature(bytes: &[u8], signature: &[u8], version_code: u64, key: &[u8; 32]) -> Result<(), ReleaseError> {
+    player_release::verify(bytes, signature, version_code, key).map_err(|error| match error {
+        player_release::SignatureError::InvalidPolicy => ReleaseError::BadKey,
+        player_release::SignatureError::Malformed => ReleaseError::MissingSignature,
+        player_release::SignatureError::Invalid => ReleaseError::BadSignature,
+    })
 }
 
 /// Reads and verifies the manifest in `dir` with `key`.
@@ -264,8 +307,7 @@ pub fn verify_manifest(dir: &Path, key: &[u8; 32]) -> Result<VerifiedRelease, Re
     verify_manifest_bytes(manifest_bytes, signature_bytes, key)
 }
 
-/// Verifies manifest bytes and their signature, then parses them. Only
-/// signed bytes are parsed.
+/// Parses the bounded manifest and verifies it before trusting its fields.
 pub fn verify_manifest_bytes(
     manifest_bytes: Vec<u8>,
     signature_bytes: Vec<u8>,
@@ -277,9 +319,9 @@ pub fn verify_manifest_bytes(
     if signature_bytes.len() as u64 > MAX_SIGNATURE_BYTES {
         return Err(ReleaseError::MissingSignature);
     }
-    verify_signature(&manifest_bytes, &signature_bytes, key)?;
     let manifest: ReleaseManifest =
         serde_json::from_slice(&manifest_bytes).map_err(|_| ReleaseError::Invalid("not a release manifest"))?;
+    verify_signature(&manifest_bytes, &signature_bytes, manifest.version_code, key)?;
     validate(&manifest)?;
     let manifest_sha256 = hex(&Sha256::digest(&manifest_bytes));
     Ok(VerifiedRelease { manifest, manifest_sha256, manifest_bytes, signature_bytes })
@@ -342,102 +384,29 @@ fn validate(manifest: &ReleaseManifest) -> Result<(), ReleaseError> {
             }
         }
     }
+    let has_probe = DESKTOP_PROBE_UNITS.iter().any(|path| paths.contains(path));
+    if (has_probe || DESKTOP_UNITS.iter().any(|path| paths.contains(path)))
+        && (!DESKTOP_UNITS.iter().all(|path| paths.contains(path))
+            || !manifest.file(DESKTOP_CONNECTOR).is_some_and(|file| file.mode == "0755"))
+    {
+        return Err(ReleaseError::Invalid("desktop profile files are incomplete"));
+    }
+    if has_probe && !DESKTOP_PROBE_UNITS.iter().all(|path| paths.contains(path)) {
+        return Err(ReleaseError::Invalid("desktop probe files are incomplete"));
+    }
     Ok(())
 }
 
-/// `MAJOR.MINOR.PATCH` with an optional `-prerelease` of plain characters.
-pub fn is_version_name(value: &str) -> bool {
-    let (core, pre) = value.split_once('-').unwrap_or((value, ""));
-    let numbers: Vec<&str> = core.split('.').collect();
-    value.len() <= 64
-        && numbers.len() == 3
-        && numbers.iter().all(|n| !n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit()))
-        && pre.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
-        && (value.contains('-') == !pre.is_empty())
-}
+pub use player_release::version::{
+    MAXIMUM_VERSION_CODE, UNIFIED_CUTOVER_CORE_CODE, is_version_name, updater_version_allowed, version_channel,
+    version_code,
+};
 
 pub(crate) fn validate_updater_floor(minimum: Option<&str>, candidate_code: u64) -> Result<(), ReleaseError> {
-    if minimum.is_some_and(|version| !version_code(version).is_some_and(|code| code > 0 && code < candidate_code)) {
+    if !player_release::version::minimum_updater_version_valid(minimum, candidate_code) {
         return Err(ReleaseError::Invalid("minimum updater version must be a valid older Edge version"));
     }
     Ok(())
-}
-
-/// Checks the source version against an already verified updater prerequisite.
-pub fn updater_version_allowed(minimum: Option<&str>, current_code: Option<u64>) -> bool {
-    match minimum {
-        None => true,
-        Some(version) => version_code(version).zip(current_code).is_some_and(|(required, current)| current >= required),
-    }
-}
-
-/// The legacy code of the first coordinated release, 0.26.0. Every version
-/// below it keeps its legacy code, so every version that shipped before the
-/// unified release keeps working; every unified code is above every one.
-pub const UNIFIED_CUTOVER_CORE_CODE: u64 = 26_000;
-/// The largest update version code; it keeps every code inside the Android
-/// `versionCode` range.
-pub const MAXIMUM_VERSION_CODE: u64 = 2_100_000_000;
-
-/// Splits a version name into its version code and the channel the name
-/// implies, or `None` for an invalid name. Below the cutover the code is the
-/// legacy `MAJOR * 1_000_000 + MINOR * 1_000 + PATCH`, the prerelease part
-/// does not count, and no channel is implied. From the cutover on a name is
-/// `X.Y.Z` (Stable) or `X.Y.Z-beta.N` (Beta, N from 1 to 98) and the code is
-/// that core code times 100 plus a slot: N for a Beta, 99 for Stable. A Beta
-/// therefore sorts below its own Stable and above the previous release.
-fn parse_version(version_name: &str) -> Option<(u64, Option<&'static str>)> {
-    if !is_version_name(version_name) {
-        return None;
-    }
-    let (core, suffix) = match version_name.split_once('-') {
-        Some((core, suffix)) => (core, Some(suffix)),
-        None => (version_name, None),
-    };
-    let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
-    let (major, minor, patch) = (parts.next()??, parts.next()??, parts.next()??);
-    if minor >= 1_000 || patch >= 1_000 || major >= 1_000_000 {
-        return None;
-    }
-    let core_code = major * 1_000_000 + minor * 1_000 + patch;
-    if core_code < UNIFIED_CUTOVER_CORE_CODE {
-        return Some((core_code, None));
-    }
-    let (slot, channel) = match suffix {
-        None => (99, "stable"),
-        Some(suffix) => {
-            let number = suffix.strip_prefix("beta.").or_else(|| suffix.strip_prefix("dev."))?;
-            // 1 to 98 with no sign and no leading zero.
-            if number.is_empty()
-                || number.len() > 2
-                || number.starts_with('0')
-                || !number.bytes().all(|b| b.is_ascii_digit())
-            {
-                return None;
-            }
-            let number: u64 = number.parse().ok()?;
-            if number > 98 {
-                return None;
-            }
-            (number, "beta")
-        }
-    };
-    let code = core_code * 100 + slot;
-    (code <= MAXIMUM_VERSION_CODE).then_some((code, Some(channel)))
-}
-
-/// The monotonic version code of a version name: the one ordering the
-/// server, Tilecast Edge, the Windows Player, the Android build, and the
-/// release scripts share. `packages/player-contracts/fixtures/
-/// release-versions.json` is the corpus each of them runs.
-pub fn version_code(version_name: &str) -> Option<u64> {
-    parse_version(version_name).map(|(code, _)| code)
-}
-
-/// The channel a version name implies: `stable` for `X.Y.Z` and `beta` for
-/// `X.Y.Z-beta.N` from the cutover on, `None` below it.
-pub fn version_channel(version_name: &str) -> Option<&'static str> {
-    parse_version(version_name).and_then(|(_, channel)| channel)
 }
 
 /// A relative path of plain components.
@@ -470,51 +439,6 @@ mod tests {
         let der = base64::engine::general_purpose::STANDARD.decode(body).unwrap();
         assert_eq!(&der[..12], &[0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00]);
         assert_eq!(der[12..], decode_key(DEFAULT_PUBLIC_KEY).unwrap());
-    }
-
-    #[derive(serde::Deserialize)]
-    struct VersionCorpus {
-        codes: Vec<CorpusCode>,
-        invalid: Vec<String>,
-        ordered: Vec<String>,
-        channels: Vec<CorpusChannel>,
-        #[serde(rename = "cutoverCoreCode")]
-        cutover_core_code: u64,
-        #[serde(rename = "maximumCode")]
-        maximum_code: u64,
-    }
-    #[derive(serde::Deserialize)]
-    struct CorpusCode {
-        name: String,
-        code: u64,
-    }
-    #[derive(serde::Deserialize)]
-    struct CorpusChannel {
-        name: String,
-        channel: Option<String>,
-    }
-
-    fn corpus() -> VersionCorpus {
-        serde_json::from_str(include_str!("../../../../../packages/player-contracts/fixtures/release-versions.json"))
-            .expect("the shared release version corpus parses")
-    }
-
-    #[test]
-    fn version_codes_match_the_shared_corpus() {
-        let corpus = corpus();
-        assert_eq!(corpus.cutover_core_code, UNIFIED_CUTOVER_CORE_CODE);
-        assert_eq!(corpus.maximum_code, MAXIMUM_VERSION_CODE);
-        for case in &corpus.codes {
-            assert_eq!(version_code(&case.name), Some(case.code), "{}", case.name);
-        }
-        for name in &corpus.invalid {
-            assert_eq!(version_code(name), None, "{name:?} must be invalid");
-        }
-        for case in &corpus.channels {
-            assert_eq!(version_channel(&case.name), case.channel.as_deref(), "{}", case.name);
-        }
-        let codes: Vec<u64> = corpus.ordered.iter().map(|name| version_code(name).expect("valid")).collect();
-        assert!(codes.windows(2).all(|pair| pair[0] < pair[1]), "codes must strictly increase: {codes:?}");
     }
 
     #[test]
@@ -591,6 +515,8 @@ mod tests {
         };
         for path in
             ["packaging/systemd/tilecast-airplay.service", "packaging/systemd-user/tilecast-session-bridge.path"]
+                .into_iter()
+                .chain(DESKTOP_UNITS.iter().chain(DESKTOP_PROBE_UNITS).copied())
         {
             assert!(validate_system_file(&file(path, MAX_SYSTEM_FILE_BYTES, "0644")).is_ok());
             assert!(validate_system_file(&file(path, MAX_SYSTEM_FILE_BYTES + 1, "0644")).is_err());
@@ -604,9 +530,40 @@ mod tests {
             "packaging/systemd/tilecast-foo.service.d/override.conf",
             "packaging/sysusers.d/override.conf",
             "packaging/systemd/../tilecast-foo.service",
+            "packaging/systemd/tilecast-renderer.socket",
+            "packaging/systemd-user/tilecast-wayland-connector.service",
+            "share/tilecast/desktop/tilecast-renderer.service.d/override.conf",
+            "share/tilecast/desktop/tilecast-foo.service",
         ] {
             assert!(validate_system_file(&file(path, 1, "0644")).is_err(), "{path}");
         }
+    }
+
+    #[test]
+    fn desktop_units_require_the_full_profile_and_executable_connector() {
+        let root = tempfile::tempdir().unwrap();
+        let signer = Signer::new();
+        let mut manifest = signer.write_release(root.path(), "0.2.4");
+        let mut add = |path: &str, mode: &str| {
+            let files = manifest["files"].as_array_mut().unwrap();
+            files.retain(|file| file["path"] != path);
+            files.push(serde_json::json!({"path": path, "size": 1, "mode": mode, "sha256": "0".repeat(64)}));
+            signer.sign(root.path(), &serde_json::to_vec(&manifest).unwrap());
+            verify_manifest(root.path(), &signer.public())
+        };
+        for path in DESKTOP_UNITS {
+            assert!(matches!(add(path, "0644"), Err(ReleaseError::Invalid("desktop profile files are incomplete"))));
+        }
+        assert!(matches!(
+            add(DESKTOP_CONNECTOR, "0644"),
+            Err(ReleaseError::Invalid("desktop profile files are incomplete"))
+        ));
+        assert!(add(DESKTOP_CONNECTOR, "0755").is_ok());
+        assert!(matches!(
+            add(DESKTOP_PROBE_UNITS[0], "0644"),
+            Err(ReleaseError::Invalid("desktop probe files are incomplete"))
+        ));
+        assert!(add(DESKTOP_PROBE_UNITS[1], "0644").is_ok());
     }
 
     fn shipped_unit(name: &str) -> String {

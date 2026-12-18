@@ -3,13 +3,12 @@
 //! The ordinary configuration endpoint is read on connection, at once on a
 //! `config.changed` push, and at the manifest reconciliation interval as the
 //! fallback, always conditional on the accepted document's validator. A
-//! document is accepted only after [`PlayerConfig::parse`] and only at a
-//! strictly greater `configRevision` than the one in force: the server's
-//! validator is `"config-<screen>-<revision>"`, so a different answer at the
-//! same revision can only follow a lost validator, and it never replaces
-//! what was accepted. Anything refused leaves the last accepted document in
-//! force and records a bounded reason for the heartbeat's
-//! `configurationError`.
+//! document is accepted only after [`PlayerConfig::parse`]. Core accepts the
+//! Server's answer at a lower `configRevision` too, because a Server restored
+//! from a backup reports lower revisions; only an answer that completes after
+//! another acceptance needs a strictly greater revision. Anything refused
+//! leaves the last accepted document in force and records a bounded reason
+//! for the heartbeat's `configurationError`.
 //!
 //! The accepted document is applied at start from SQLite before any network
 //! access, and every acceptance applies it at once: presentation surfaces
@@ -90,6 +89,11 @@ pub async fn install(context: &DaemonContext, config: Option<PlayerConfig>) {
     if let Some(cas) = &context.cas {
         cas.set_policy(store_policy(context, &effective));
         cas.set_automatic_threshold(effective.native.cache.automatic_threshold_bytes);
+        // Server policy may tighten but never loosen the local operator cap.
+        cas.set_download_concurrency(Some(download_limit(
+            context.config.cas.max_concurrent_downloads,
+            effective.native.cache.concurrent_downloads,
+        )));
     }
     context.presentation.lock().await.apply_player_config(&context.config, &effective);
     context.airplay.set_beta_enabled(effective.platform.airplay_beta_enabled).await;
@@ -97,6 +101,12 @@ pub async fn install(context: &DaemonContext, config: Option<PlayerConfig>) {
     context.manifest_wake.notify_one();
     context.network_wake.notify_one();
     context.idle_wake.notify_one();
+}
+
+/// The local operator cap is authoritative, including before pairing.
+fn download_limit(operator_limit: usize, server_limit: Option<u8>) -> u8 {
+    // Validated Edge configuration allows 1..=16, while server policy allows 1..=8.
+    server_limit.map_or(operator_limit, |limit| operator_limit.min(usize::from(limit))) as u8
 }
 
 /// The operator's store policy narrowed by the server's: the smaller byte
@@ -126,4 +136,18 @@ pub async fn reconcile(
 ) -> Result<ConfigOutcome, ServerError> {
     let Some(core) = coordinator(context) else { return Ok(ConfigOutcome::Unchanged) };
     core.reconcile(server, binding, &Projection(context)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::download_limit;
+
+    #[test]
+    fn operator_download_limit_cannot_be_loosened_by_server() {
+        assert_eq!(download_limit(1, Some(8)), 1);
+        assert_eq!(download_limit(8, Some(2)), 2);
+        assert_eq!(download_limit(4, None), 4);
+        assert_eq!(download_limit(16, Some(8)), 8);
+        assert_eq!(download_limit(16, None), 16);
+    }
 }

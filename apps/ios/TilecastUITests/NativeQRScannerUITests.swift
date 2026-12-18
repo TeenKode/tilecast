@@ -40,11 +40,31 @@ final class NativeQRScannerUITests: XCTestCase {
         addServer.tap()
         let address = app.textFields["addServer.address"]
         XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
         address.typeText("\(server.address)\n")
         let add = app.buttons["addServer.add"]
         XCTAssertTrue(add.waitForExistence(timeout: 10))
         add.tap()
         XCTAssertTrue(webText("Overview page").waitForExistence(timeout: 20))
+    }
+
+    @MainActor
+    func testServerCodeRequiresConfirmation() {
+        app = XCUIApplication()
+        app.launchArguments = ["-TilecastEphemeralServers", "-AppleLanguages", "(en)",
+                               "-TilecastFixtureQRScanner", "-TilecastFixtureQRPayload", server.address]
+        app.launch()
+        let start = app.buttons["welcome.addServer"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        start.tap()
+        let scan = app.buttons["Scan QR Code"]
+        XCTAssertTrue(scan.waitForExistence(timeout: 5))
+        scan.tap()
+        let simulate = app.buttons["fixture.qr.simulate"]
+        XCTAssertTrue(simulate.waitForExistence(timeout: 5))
+        simulate.tap()
+        XCTAssertTrue(app.buttons["addServer.add"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[server.address].exists)
     }
 
     @MainActor private func launchWithFixtureScanner() {
@@ -78,6 +98,7 @@ final class NativeQRScannerUITests: XCTestCase {
     @MainActor
     func testScanFromAPairSheetReturnsToTheSameSheet() {
         launchWithFixtureScanner()
+        if isPad { NativeSidebar(app: app).show() }
         let document = documentLabel
         openPairSheet()
         let presentationDocument = presentationDocumentLabel
@@ -97,7 +118,7 @@ final class NativeQRScannerUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars.staticTexts["Pair Screen"].waitForNonExistence(timeout: 10))
         XCTAssertTrue(webText("Overview page").exists, "Studio stays where it was")
         if isPad {
-            XCTAssertTrue(app.collectionViews["native.sidebar"].staticTexts["Layouts"].exists, "the sidebar is intact")
+            XCTAssertTrue(NativeSidebar(app: app).destination("Layouts").isHittable, "the sidebar is intact")
         }
     }
 
@@ -161,11 +182,14 @@ final class NativeQRScannerUITests: XCTestCase {
     func testIPadPairSheetKeepsTheSidebar() throws {
         try XCTSkipUnless(isPad, "iPhone uses tabs")
         launchWithFixtureScanner()
+        let sidebar = NativeSidebar(app: app)
+        sidebar.show()
+        let layouts = sidebar.destination("Layouts")
+        XCTAssertTrue(layouts.isHittable)
         openPairSheet()
-        let sidebar = app.collectionViews["native.sidebar"]
-        XCTAssertTrue(sidebar.staticTexts["Layouts"].waitForExistence(timeout: 10), "the sidebar stays behind the sheet")
+        XCTAssertTrue(layouts.waitForExistence(timeout: 10), "the sidebar stays behind the sheet")
         webButton("Close from page").tap()
         XCTAssertTrue(app.navigationBars.staticTexts["Pair Screen"].waitForNonExistence(timeout: 10))
-        XCTAssertTrue(sidebar.staticTexts["Layouts"].exists, "the sidebar is intact afterwards")
+        XCTAssertTrue(layouts.wait(for: \.isHittable, toEqual: true, timeout: 10), "the sidebar is intact afterwards")
     }
 }

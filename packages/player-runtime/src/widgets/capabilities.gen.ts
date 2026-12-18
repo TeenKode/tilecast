@@ -9,6 +9,8 @@
  */
 export const WIDGET_COMPONENT_CAPABILITIES: Readonly<Record<string, number>> =
   Object.freeze({
+    "widget.menuboard.menu": 1,
+    "widget.roomsign.room-sign": 1,
     "widget.tilecast.agenda": 1,
     "widget.tilecast.alert-banner": 1,
     "widget.tilecast.cards": 1,
@@ -34,3 +36,8 @@ export const WIDGET_COMPONENT_CAPABILITIES: Readonly<Record<string, number>> =
 
 /** Latest component presentation schema supported by this runtime. */
 export const COMPONENT_PRESENTATION_SCHEMA_VERSION = 3;
+
+/** Every component presentation schema this runtime applies, oldest first. */
+export const COMPONENT_PRESENTATION_SCHEMAS: readonly number[] = Object.freeze([
+  2, 3,
+]);

@@ -1,8 +1,6 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { api } from "../api/client";
 import { apiErrorMessage } from "../i18n";
 import type { Asset } from "../api/types";
 import {
@@ -11,25 +9,17 @@ import {
   type PlaylistPickerChoice,
 } from "./content-picker";
 import { Button } from "./ui/button";
-import { Checkbox } from "./ui/checkbox";
+import { QuickPresentOptions, useQuickPresent } from "./QuickPresentOptions";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "./ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "./ui/select";
+  WorkflowDialog,
+  WorkflowContent,
+  WorkflowDescription,
+  WorkflowFooter,
+  WorkflowHeader,
+  WorkflowTitle,
+} from "@/native-presentation/WorkflowDialog";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 import { Alert, AlertDescription } from "./ui/alert";
-import { toast } from "./ui/toast";
 
 type QuickPresentContentType = "playlist" | "layout" | "asset";
 
@@ -65,6 +55,7 @@ function assetDetail(asset: Asset, t: TFunction<"alerts">) {
 }
 
 export function QuickPresentDialog({
+  embedded = false,
   open,
   targetType,
   targetId,
@@ -73,6 +64,7 @@ export function QuickPresentDialog({
   onClose,
   onSuccess,
 }: {
+  embedded?: boolean;
   open: boolean;
   targetType: "screen" | "group";
   targetId: string;
@@ -82,14 +74,9 @@ export function QuickPresentDialog({
   onSuccess?: () => void;
 }) {
   const { t } = useTranslation(["alerts", "common"]);
-  const queryClient = useQueryClient();
   const [contentType, setContentType] =
     useState<QuickPresentContentType>("playlist");
   const [contentId, setContentId] = useState("");
-  const [durationMinutes, setDurationMinutes] = useState<0 | 5 | 15 | 30 | 60>(
-    15,
-  );
-  const [wakeDisplay, setWakeDisplay] = useState(false);
   const [selectedContent, setSelectedContent] =
     useState<QuickPresentSelection>();
   const [picker, setPicker] = useState<QuickPresentContentType>();
@@ -112,25 +99,9 @@ export function QuickPresentDialog({
     setContentId("");
     setSelectedContent(undefined);
   };
-  const present = useMutation({
-    mutationFn: () =>
-      api.createPresentationOverride(
-        {
-          targetType,
-          targetId,
-          contentType,
-          contentId,
-          durationMinutes,
-          afterAction: "resume",
-          wakeDisplay,
-        },
-        csrfToken,
-      ),
-    onSuccess: async () => {
-      toast.add({ title: t("quickPresent.started"), type: "success" });
-      await queryClient.invalidateQueries({
-        queryKey: ["presentation-overrides"],
-      });
+  const { present, options } = useQuickPresent({
+    csrfToken,
+    onStarted: () => {
       onSuccess?.();
       onClose();
     },
@@ -142,33 +113,30 @@ export function QuickPresentDialog({
     layout: t("quickPresent.chooseLayout"),
     asset: t("quickPresent.chooseAsset"),
   }[contentType];
-  const durationOptions = [
-    { value: "5", label: t("quickPresent.durations.fiveMinutes") },
-    { value: "15", label: t("quickPresent.durations.fifteenMinutes") },
-    { value: "30", label: t("quickPresent.durations.thirtyMinutes") },
-    { value: "60", label: t("quickPresent.durations.oneHour") },
-    { value: "0", label: t("quickPresent.durations.untilStopped") },
-  ];
   return (
     <>
-      <Dialog
+      <WorkflowDialog
+        embedded={embedded}
+        title={t("quickPresent.title")}
+        busy={present.isPending}
         open={open && picker === undefined}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen && picker === undefined) onClose();
+          if (!nextOpen && picker === undefined && !present.isPending)
+            onClose();
         }}
       >
-        <DialogContent className="max-h-[min(90dvh,54rem)] max-w-xl overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{t("quickPresent.title")}</DialogTitle>
-            <DialogDescription>
+        <WorkflowContent className="max-h-[min(90dvh,54rem)] max-w-xl overflow-y-auto">
+          <WorkflowHeader>
+            <WorkflowTitle>{t("quickPresent.title")}</WorkflowTitle>
+            <WorkflowDescription>
               <Trans
                 i18nKey="quickPresent.description"
                 ns="alerts"
                 values={{ name: destinationName }}
                 components={{ destination: <strong /> }}
               />
-            </DialogDescription>
-          </DialogHeader>
+            </WorkflowDescription>
+          </WorkflowHeader>
           <div className="grid gap-4">
             <div className="grid gap-2 text-sm font-medium">
               <span>{t("quickPresent.contentLabel")}</span>
@@ -232,39 +200,7 @@ export function QuickPresentDialog({
                 </Button>
               )}
             </div>
-            <div className="grid gap-2 text-sm font-medium">
-              <span>{t("quickPresent.durationLabel")}</span>
-              <Select
-                items={durationOptions}
-                value={String(durationMinutes)}
-                onValueChange={(value) => {
-                  if (value) {
-                    setDurationMinutes(Number(value) as 0 | 5 | 15 | 30 | 60);
-                  }
-                }}
-              >
-                <SelectTrigger
-                  className="w-full"
-                  aria-label={t("quickPresent.durationLabel")}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {durationOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={wakeDisplay}
-                onCheckedChange={(checked) => setWakeDisplay(checked === true)}
-              />
-              {t("quickPresent.wakeDisplay")}
-            </label>
+            <QuickPresentOptions options={options} />
             {present.error && (
               <Alert variant="destructive">
                 <AlertDescription>
@@ -273,25 +209,33 @@ export function QuickPresentDialog({
               </Alert>
             )}
           </div>
-          <DialogFooter className="border-t border-border pt-4">
-            <Button type="button" variant="outline" onClick={onClose}>
+          <WorkflowFooter className="border-t border-border pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={present.isPending}
+              onClick={onClose}
+            >
               {t("common:actions.cancel")}
             </Button>
             <Button
               type="button"
               variant="default"
               disabled={present.isPending || !contentId}
-              onClick={() => present.mutate()}
+              onClick={() =>
+                present.mutate({ targetType, targetId, contentType, contentId })
+              }
             >
               {present.isPending
                 ? t("quickPresent.showing")
                 : t("quickPresent.showNow")}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </WorkflowFooter>
+        </WorkflowContent>
+      </WorkflowDialog>
       {picker === "playlist" && (
         <PlaylistPicker
+          includeManaged
           open={open && pickerOpen}
           allowedKinds={["playlist"]}
           title={t("quickPresent.playlistPicker.title")}
@@ -345,9 +289,12 @@ export function QuickPresentDialog({
       {picker === "asset" && (
         <ContentPicker
           open={open && pickerOpen}
+          selectionOnly
           mode="single"
           csrf={csrfToken}
-          allowedTypes={["image", "video", "widget"]}
+          allowedTypes={
+            __PUBLIC_DEMO__ ? ["image", "video"] : ["image", "video", "widget"]
+          }
           selectedIds={contentType === "asset" && contentId ? [contentId] : []}
           title={t("quickPresent.assetPicker.title")}
           description={t("quickPresent.assetPicker.description")}

@@ -1,10 +1,31 @@
 package settings
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestOrganizationExportPreservesOverrides(t *testing.T) {
+	service := NewService(nil, nil, HardLimits{MaxUploadBytes: 5 << 30})
+	stored := map[string]any{
+		"organization.locale":       "fr-FR",
+		"retired.setting":           true,
+		"edge.airplay.beta_enabled": false,
+	}
+	export := organizationOverrides(stored)
+	if len(export) != 1 || export["organization.locale"] != "fr-FR" {
+		t.Fatalf("exported overrides = %#v", export)
+	}
+	if err := service.ValidateOrganizationReplacement(context.Background(), export); err != nil {
+		t.Fatalf("inherited upload limit prevents import: %v", err)
+	}
+	explicit := organizationOverrides(map[string]any{"media.upload.max_bytes": float64(10 << 30)})
+	if err := service.ValidateOrganizationReplacement(context.Background(), explicit); err == nil || !strings.Contains(err.Error(), "setting_exceeds_hard_limit") {
+		t.Fatalf("explicit upload limit accepted: %v", err)
+	}
+}
 
 func TestRegistryRejectsUnknownAndUnsafeValues(t *testing.T) {
 	if _, err := Validate(map[string]any{"arbitrary.key": true}, ScopeOrganization); err == nil {
@@ -266,5 +287,41 @@ func TestPreferenceDocumentIsAlwaysSavable(t *testing.T) {
 	merged := mergeDefaults(stored, ScopePreference)
 	if _, err := Validate(merged, ScopePreference); err != nil {
 		t.Fatalf("the preference document a client is given must be savable: %v", err)
+	}
+}
+
+func TestOnboardingSettingsAreTypedAndKeepTheLegacyDefault(t *testing.T) {
+	values, err := Validate(map[string]any{
+		"onboarding.state":          "active",
+		"onboarding.screen_id":      " 2f6d3a1c-7c1b-4f0e-9a43-5b8f7c3d2e10 ",
+		"onboarding.first_playback": "confirmed",
+	}, ScopeOrganization)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["onboarding.screen_id"] != "2f6d3a1c-7c1b-4f0e-9a43-5b8f7c3d2e10" {
+		t.Fatalf("screen_id = %#v", values["onboarding.screen_id"])
+	}
+	if _, err := Validate(map[string]any{"onboarding.screen_id": ""}, ScopeOrganization); err != nil {
+		t.Fatalf("empty screen_id: %v", err)
+	}
+	for _, invalid := range []map[string]any{
+		{"onboarding.screen_id": "../screens"},
+		{"onboarding.first_playback": "healthy"},
+		{"onboarding.state": "started"},
+	} {
+		if _, err := Validate(invalid, ScopeOrganization); err == nil {
+			t.Fatalf("accepted %v", invalid)
+		}
+	}
+	// Installations from before guided setup read "pending", which Studio
+	// must not treat as an invitation to a Container Owner.
+	for _, definition := range definitions {
+		if definition.Key == "onboarding.state" && definition.Default != "pending" {
+			t.Fatalf("onboarding.state default = %v", definition.Default)
+		}
+		if definition.Key == "onboarding.first_playback" && definition.Default != "none" {
+			t.Fatalf("onboarding.first_playback default = %v", definition.Default)
+		}
 	}
 }

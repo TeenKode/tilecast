@@ -53,6 +53,12 @@ export function SettingsShell({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
+  // Confirmed navigation can complete asynchronously after the Sheet link returns.
+  const [previousSection, setPreviousSection] = useState(active);
+  if (previousSection !== active) {
+    setPreviousSection(active);
+    setMobileNavigationOpen(false);
+  }
   const details = sectionDetails[active];
   const settingsNavigation = useVisibleSettings();
   const items = settingsNavigation.flatMap((group) => group.items);
@@ -65,7 +71,7 @@ export function SettingsShell({
     );
   return (
     <div className="mx-auto grid max-w-[1240px] grid-cols-[208px_minmax(0,1fr)] items-start gap-8 max-[1050px]:grid-cols-[190px_minmax(0,1fr)] max-[1050px]:gap-[22px] max-[850px]:grid-cols-1">
-      <div>
+      <div className="min-w-0 min-[851px]:sticky min-[851px]:top-4">
         <Sheet
           open={mobileNavigationOpen}
           onOpenChange={setMobileNavigationOpen}
@@ -107,7 +113,7 @@ export function SettingsShell({
         </Sheet>
         <nav
           aria-label={t("shell.sectionsLabel")}
-          className="max-[850px]:hidden"
+          className="max-h-[calc(var(--studio-content-height,100dvh)-2rem)] overflow-y-auto overscroll-contain max-[850px]:hidden"
         >
           {/* A column on the content surface, not a second chrome panel. */}
           <SettingsSectionsNav
@@ -117,7 +123,8 @@ export function SettingsShell({
           />
         </nav>
       </div>
-      <main className="min-w-0 pb-[88px]">
+      {/* The Studio shell provides the main landmark; this is a section of it. */}
+      <div className="min-w-0" data-slot="settings-content">
         <header className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 border-b border-border pb-[18px] max-[850px]:mt-[18px]">
           <span className="grid size-[38px] place-items-center rounded-md bg-primary/10 row-span-2 text-primary">
             <details.icon size={20} aria-hidden="true" />
@@ -130,7 +137,7 @@ export function SettingsShell({
           </p>
         </header>
         {children}
-      </main>
+      </div>
     </div>
   );
 }
@@ -153,9 +160,17 @@ function SettingsWorkspace({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const [open, setOpen] = useState(false);
+  const [previousSection, setPreviousSection] = useState(active);
+  if (previousSection !== active) {
+    setPreviousSection(active);
+    setOpen(false);
+  }
   const details = sectionDetails[active];
   return (
-    <main className="grid min-w-0 content-start gap-4">
+    <div
+      className="grid min-w-0 content-start gap-4"
+      data-slot="settings-content"
+    >
       <header className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 border-b border-border pb-4 max-sm:grid-cols-[auto_minmax(0,1fr)]">
         <span className="grid size-[38px] place-items-center self-start rounded-md bg-primary/10 text-primary">
           <details.icon size={20} aria-hidden="true" />
@@ -189,8 +204,9 @@ function SettingsWorkspace({
                 active={active}
                 dirty={dirty}
                 onNavigate={(next) => {
-                  setOpen(false);
-                  return onNavigate(next);
+                  const shouldNavigate = onNavigate(next);
+                  if (shouldNavigate) setOpen(false);
+                  return shouldNavigate;
                 }}
               />
             </nav>
@@ -198,7 +214,7 @@ function SettingsWorkspace({
         </Sheet>
       </header>
       {children}
-    </main>
+    </div>
   );
 }
 

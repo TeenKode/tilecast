@@ -3,17 +3,15 @@ package database
 import (
 	"database/sql"
 	"fmt"
-	"io/fs"
 	"testing"
 
-	"github.com/pressly/goose/v3"
 	"github.com/tilecast/tilecast/apps/server/internal/testdb"
 )
 
 func TestForkSchema136UpgradePreservesData(t *testing.T) {
 	url := testdb.New(t)
 	ctx := t.Context()
-	if err := MigrateTo(ctx, url, 136); err != nil {
+	if err := MigrateToLineage(ctx, url, 136, ArchiveFork); err != nil {
 		t.Fatal(err)
 	}
 	db := openMigrationTestDB(t, url)
@@ -66,38 +64,17 @@ func TestForkSchema136UpgradePreservesData(t *testing.T) {
 	assertBranchMigrationHistory(t, db)
 }
 
-func TestUpstreamMigrationHistoryAdoptsForkSequence(t *testing.T) {
-	fsys, err := migrationFS()
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := fsys.(memoryFS)
-	files["00135_widget_font_references.sql"] = files["00136_widget_font_references.sql"]
-	files["00136_takeover_classes.sql"] = files["00137_takeover_classes.sql"]
-	files["00137_nws_takeover_class.sql"] = files["00138_nws_takeover_class.sql"]
-	delete(files, "00135_fork_test_android_releases.sql")
-	delete(files, "00136_widget_font_references.sql")
-	delete(files, "00137_takeover_classes.sql")
-	delete(files, "00138_nws_takeover_class.sql")
-	root, err := fs.Sub(files, migrationDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for _, version := range []int64{135, 136, 137} {
-		t.Run(fmt.Sprint(version), func(t *testing.T) {
+func TestUpstreamMigrationHistoryAdoptsForkGuard(t *testing.T) {
+	for _, v := range []int64{135, 136, 137, 138} {
+		t.Run(fmt.Sprint(v), func(t *testing.T) {
 			url := testdb.New(t)
-			db := openMigrationTestDB(t, url)
-			original, err := goose.NewProvider(goose.DialectPostgres, db, root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := original.UpTo(t.Context(), version); err != nil {
+			if err := MigrateToLineage(t.Context(), url, v, ArchiveUpstream); err != nil {
 				t.Fatal(err)
 			}
 			if err := Migrate(t.Context(), url); err != nil {
 				t.Fatal(err)
 			}
+			db := openMigrationTestDB(t, url)
 			insertTestAPK(t, db)
 			assertBranchMigrationHistory(t, db)
 		})

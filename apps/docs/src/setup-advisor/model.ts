@@ -20,6 +20,7 @@ export type QuestionId =
   | "networkControl"
   | "domain"
   | "host"
+  | "serverMethod"
   | "platform";
 
 export type Answers = Partial<Record<QuestionId, string>>;
@@ -186,10 +187,30 @@ export const QUESTIONS: Question[] = [
     ],
   },
   {
+    id: "serverMethod",
+    stage: "Server",
+    text: "How do you want to run Tilecast Server?",
+    summaryLabel: "Server installation preference",
+    when: (a) => has(a, "host", "yes"),
+    choices: [
+      {
+        value: "managed",
+        label: "Tilecast Managed — dedicated Debian or Ubuntu host",
+        summary: "a dedicated Linux host managed by Tilecast",
+      },
+      {
+        value: "container",
+        label: "Tilecast Container — Docker Compose",
+        summary: "Docker Compose managed by me",
+      },
+      { value: "unsure", label: "Help me choose", summary: "not decided" },
+    ],
+  },
+  {
     id: "platform",
     stage: "Players",
     text: "What will your displays run?",
-    help: "Tilecast Player runs on Android TV, Google TV, Fire TV, and Linux computers. A native Windows Player preview is in preparation. Apple TV is not supported.",
+    help: "Tilecast Player runs on Android TV, Google TV, Fire TV, dedicated Linux computers, and Windows 10 or 11 PCs. Apple TV is not supported.",
     summaryLabel: "Players",
     choices: [
       {
@@ -209,8 +230,8 @@ export const QUESTIONS: Question[] = [
       },
       {
         value: "windows",
-        label: "A Windows 10 or 11 computer (preview in preparation)",
-        summary: "Windows PC (preview)",
+        label: "A Windows 10 or 11 PC (x64 or ARM64)",
+        summary: "Windows PC",
       },
       {
         value: "unsure",
@@ -289,6 +310,7 @@ export interface Facts {
   clientIsolationPossible: boolean;
   networkControl: NetworkControl;
   hasAlwaysOnHost: Tri;
+  serverMethod: "managed" | "container" | "unknown";
   platforms: Platform[];
   platformKnown: boolean;
 }
@@ -339,6 +361,10 @@ export function normalizeFacts(raw: Answers): Facts {
         ? a.networkControl
         : "unknown",
     hasAlwaysOnHost: tri(a.host),
+    serverMethod:
+      a.serverMethod === "managed" || a.serverMethod === "container"
+        ? a.serverMethod
+        : "unknown",
     platforms,
     platformKnown: platforms.length > 0,
   };
@@ -360,15 +386,15 @@ export const STEPS = {
     id: "choose-server",
     title: "Choose where to run Tilecast Server",
     summary:
-      "Pick a computer that stays on, has Docker, and has room for your media.",
+      "Pick a computer that stays on and has room for your media and backups.",
     href: "setup/choose-a-server/",
   },
   "install-server": {
     id: "install-server",
     title: "Install Tilecast Server",
     summary:
-      "Copy the environment file, set a database password, and start the containers.",
-    href: "installation/",
+      "Choose the installation method available for your server and follow its instructions.",
+    href: "setup/installation-methods/",
   },
   "local-network": {
     id: "local-network",
@@ -414,38 +440,38 @@ export const STEPS = {
   },
   "install-linux": {
     id: "install-linux",
-    title: "Install Tilecast Player on Linux",
+    title: "Choose and install the Linux Player",
     summary:
-      "Run the installer from your server on a 64-bit x86_64 Linux computer with a graphical session.",
-    href: "players/install-linux/",
+      "Use Tilecast Edge for a compatible dedicated screen. Legacy Linux is retired; check Edge desktop and AirPlay limitations before choosing hardware.",
+    href: "edge/requirements/",
   },
   "install-windows": {
     id: "install-windows",
-    title: "Prepare Tilecast Player on Windows (preview)",
+    title: "Install Tilecast Player on Windows",
     summary:
-      "Check Windows 10/11 requirements, package availability, WebView2 and MSIX certificate trust before testing.",
+      "Choose the signed MSIX for x64 or ARM64 from a Stable release. Check WebView2, publisher trust and startup at sign-in.",
     href: "players/install-windows/",
   },
   "choose-player": {
     id: "choose-player",
     title: "Choose a Player for your display",
     summary:
-      "Compare Android, Linux, and the Windows preview before buying or assigning hardware.",
+      "Compare Android, Tilecast Edge for Linux, and Windows before buying or assigning hardware.",
     href: "players/capabilities/",
   },
   pair: {
     id: "pair",
     title: "Pair your first display",
     summary:
-      "Enter the server address on the Player, then approve its code in Studio.",
+      "Use phone setup or enter the server address on the display. Approve the six-character pairing code in Studio.",
     href: "players/pair-a-display/",
   },
   "assign-content": {
     id: "assign-content",
     title: "Put content on the screen",
     summary:
-      "A new screen has nothing to play until you assign a playlist or Layout.",
-    href: "studio/",
+      "Publish a Playlist, assign it to the display and check playback in Studio and on the screen.",
+    href: "getting-started/#show-something-and-check-playback",
   },
   "production-readiness": {
     id: "production-readiness",
@@ -471,6 +497,55 @@ export const STEPS = {
 
 export type StepId = keyof typeof STEPS;
 
+export const CONTAINER_INSTALL_STEP: Step = {
+  ...STEPS["install-server"],
+  title: "Install Tilecast Container",
+  summary: "Run Tilecast Server and PostgreSQL using Docker Compose.",
+  href: "installation/",
+};
+
+const managedNetwork =
+  "administration/system/#network-setup-on-tilecast-managed";
+const managedCloudflare = "administration/system/#automatic-cloudflare-setup";
+export const MANAGED_STEPS: Partial<Record<StepId, Step>> = {
+  "install-server": {
+    ...STEPS["install-server"],
+    title: "Install Tilecast Managed",
+    summary:
+      "Run the Managed installer on your dedicated host and finish setup in Studio.",
+    href: "administration/managed/#install-tilecast-managed",
+  },
+  "local-network": {
+    ...STEPS["local-network"],
+    summary:
+      "In Studio, open Settings > System > Network and choose Local network only.",
+    href: managedNetwork,
+  },
+  "cloudflare-tunnel": {
+    ...STEPS["cloudflare-tunnel"],
+    summary:
+      "In Studio, choose Automatic Cloudflare setup under Settings > System > Network. A temporary API token lets Tilecast create the tunnel and DNS record.",
+    href: managedCloudflare,
+  },
+  "local-and-remote": {
+    ...STEPS["local-and-remote"],
+    summary:
+      "Choose Automatic Cloudflare setup in Studio's Network settings, and keep the screens at this site on the local network.",
+    href: managedCloudflare,
+  },
+  backups: {
+    ...STEPS.backups,
+    summary: "Set up Managed backups and keep a copy off the host with Restic.",
+    href: "administration/managed/#back-up-and-restore",
+  },
+  updates: {
+    ...STEPS.updates,
+    summary:
+      "Review signed Server updates in Studio and keep Player updates separate.",
+    href: "administration/managed/#update-tilecast",
+  },
+};
+
 // ---------------------------------------------------------------------------
 // Topologies
 
@@ -488,7 +563,7 @@ export interface Route {
 
 export interface Consideration {
   id: string;
-  tone: "note" | "caution";
+  placement: "prerequisite" | "details" | StepId;
   text: string;
 }
 
@@ -593,7 +668,7 @@ export const TOPOLOGIES: Record<TopologyId, TopologyDefinition> = {
     id: "restricted-network",
     title: "Restricted network",
     summary:
-      "Tilecast needs one thing from your network: each Player must be able to reach the server. VLANs, guest Wi-Fi, and client isolation often block that. Tilecast does not bridge networks or work around isolation, so the first job is to get that route opened.",
+      "Each Player must be able to reach the server. Ask your network administrator to allow this connection if VLANs, guest Wi-Fi, or client isolation block it.",
     recommended: [
       "A network route from the Players’ network to the server",
       "Manual server entry on each Player",
@@ -742,17 +817,69 @@ function stepIds(topology: TopologyId, facts: Facts): StepId[] {
 }
 
 // ---------------------------------------------------------------------------
-// Considerations: warnings that depend on the facts
+// Installation method
 
-function considerations(topology: TopologyId, f: Facts): Consideration[] {
+export interface AdvisorOptions {
+  /** A signed Tilecast Managed installer is available on supported hosts. */
+  managedAvailable?: boolean;
+}
+
+export interface InstallationMethod {
+  id: "container" | "managed";
+  title: string;
+  text: string;
+}
+
+/**
+ * A dedicated supported host can opt into Managed. A shared host, an
+ * operator-managed Docker installation, or an unknown host uses Container.
+ */
+export function installationMethod(
+  facts: Facts,
+  options: AdvisorOptions = {},
+): InstallationMethod {
+  if (facts.serverMethod === "managed" && options.managedAvailable) {
+    return {
+      id: "managed",
+      title: "Tilecast Managed",
+      text: "Use Tilecast Managed on a supported, dedicated Debian or Ubuntu computer. The Supervisor installs, updates, and backs up Tilecast.",
+    };
+  }
+  return {
+    id: "container",
+    title: "Tilecast Container",
+    text:
+      facts.serverMethod === "managed"
+        ? "Managed installation is not available yet. Use Tilecast Container (Docker Compose) on your host."
+        : facts.serverMethod === "container"
+          ? "Use Tilecast Container (Docker Compose) to manage your own deployment or run Tilecast alongside other applications."
+          : "Use Tilecast Container (Docker Compose) if you are unsure whether your host supports Managed. Compare installation methods before choosing.",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Considerations: prerequisites, step-specific guidance, and optional details
+
+function considerations(
+  topology: TopologyId,
+  f: Facts,
+  installation: InstallationMethod,
+): Consideration[] {
   const items: Consideration[] = [];
+  // Platform and network guidance belongs to the follow-up plan when no server exists.
+  if (topology === "choose-server") return items;
   const uses = (...ids: TopologyId[]) => ids.includes(topology);
+  items.push({
+    id: "installation-method",
+    placement: "install-server",
+    text: installation.text,
+  });
 
-  if (f.hasAlwaysOnHost === "unknown" && topology !== "choose-server") {
+  if (f.hasAlwaysOnHost === "unknown") {
     items.push({
       id: "host-unsure",
-      tone: "note",
-      text: "You were not sure your computer is suitable. Read the server guide first and check it against the list before you install.",
+      placement: "choose-server",
+      text: "Check your computer against the server requirements before installing.",
     });
   }
   const tunnel =
@@ -762,37 +889,53 @@ function considerations(topology: TopologyId, f: Facts): Consideration[] {
     if (f.hasDomain === "no") {
       items.push({
         id: "domain-needed",
-        tone: "caution",
-        text: "Cloudflare Tunnel needs a domain name that you add to Cloudflare. Get one before you start the tunnel guide. Without one, a public HTTPS address is not available, and Players outside your network cannot connect.",
+        placement: "prerequisite",
+        text: "Get a domain name and add it to Cloudflare before you set up the tunnel.",
       });
     } else if (f.hasDomain === "unknown") {
       items.push({
         id: "domain-unsure",
-        tone: "note",
-        text: "A domain name is an address you own, such as signage.example.org. The Cloudflare Tunnel guide shows how to check whether you have one. If you do not, you need to get one first.",
+        placement: "prerequisite",
+        text: "Check whether you have a domain name you can add to Cloudflare. The tunnel guide explains how.",
       });
     }
     items.push({
       id: "access-policy",
-      tone: "caution",
-      text: "Do not put a Cloudflare Access login policy in front of the hostname that Players use. Players sign in with their own credential and cannot complete an Access login.",
+      placement:
+        installation.id === "managed" &&
+        (uses("local-and-remote-studio") ||
+          (uses("restricted-network") && f.needsRemoteStudio === "yes"))
+          ? "local-and-remote"
+          : "cloudflare-tunnel",
+      text: "Keep Cloudflare Access login policies off the hostname Players use. Players cannot complete an Access login.",
     });
+    if (installation.id === "managed") {
+      items.push({
+        id: "cloudflare-token-transport",
+        placement:
+          uses("local-and-remote-studio") ||
+          (uses("restricted-network") && f.needsRemoteStudio === "yes")
+            ? "local-and-remote"
+            : "cloudflare-tunnel",
+        text: "Studio accepts the Cloudflare API token only over HTTPS or on the host. On a new installation, run sudo tilecast-admin network cloudflare authorize on the host, or open Studio through an SSH tunnel.",
+      });
+    }
   }
   if (uses("cloudflare-tunnel")) {
     items.push({
       id: "tunnel-optional",
-      tone: "note",
-      text: "Cloudflare is a convenience, not a requirement. Any reverse proxy that serves HTTPS and forwards WebSockets also works.",
+      placement: "details",
+      text: "You can use another reverse proxy that supports HTTPS and WebSockets instead of Cloudflare.",
     });
     items.push({
       id: "internet-outage",
-      tone: "note",
-      text: "If the Internet connection at the server site goes down, Players keep playing content they already downloaded, but they cannot receive changes until it returns.",
+      placement: "details",
+      text: "During an Internet outage, Players keep playing downloaded content. Updates resume when the connection returns.",
     });
     if (f.needsRemoteStudio === "unknown" && !f.hasRemotePlayers) {
       items.push({
         id: "studio-unsure",
-        tone: "note",
+        placement: "details",
         text: "You were not sure you need Studio from outside. This setup includes it, and you can still skip the tunnel if you decide you do not.",
       });
     }
@@ -804,37 +947,43 @@ function considerations(topology: TopologyId, f: Facts): Consideration[] {
   ) {
     items.push({
       id: "mixed-sites",
-      tone: "note",
-      text: "Players at the same site as the server can connect to the server’s local address instead, so they do not depend on the Internet. See the guide for local Players with remote Studio.",
+      placement: "details",
+      text: "Local Players can use the server’s local address to stay connected during an Internet outage.",
     });
   }
   if (uses("local-and-remote-studio")) {
     items.push({
       id: "dual-address-limits",
-      tone: "caution",
-      text: "Tilecast has no dedicated setting for two addresses. The server accepts a Player on any address that reaches it, but its public URL names only one. LAN discovery advertises that public URL, and the Linux installer writes it into the Player. The guide lists each effect.",
+      placement: "local-and-remote",
+      text:
+        installation.id === "managed"
+          ? "Studio can configure separate local Player and remote Studio addresses. Check both routes before confirming the change."
+          : "The Container server accepts a Player on any address that reaches it, but its public URL names only one. LAN discovery advertises that public URL, and the Linux installer writes it into the Player. The guide lists each effect.",
     });
   }
   if (uses("restricted-network")) {
     items.push({
       id: "no-bridging",
-      tone: "note",
-      text: "Tilecast does not bridge VLANs, relay multicast, or turn off client isolation. Someone with control of the network has to allow the connection.",
+      placement: "details",
+      text: "Allow the Player network to reach Tilecast Server before installing.",
     });
     if (f.networkControl === "no" || f.networkControl === "limited") {
       items.push({
         id: "need-network-admin",
-        tone: "caution",
+        placement: "prerequisite",
         text:
           f.networkControl === "no"
-            ? "You cannot change network settings, so you will need your network administrator. The guide has a short message you can send them."
-            : "With limited access you may be able to do some of this yourself, but a firewall or VLAN rule usually needs your network administrator. The guide has a short message you can send them.",
+            ? "Ask your network administrator to allow Players to reach the server."
+            : "You may need your network administrator to change firewall or VLAN rules.",
       });
     }
     if (f.clientIsolationPossible) {
       items.push({
         id: "isolation",
-        tone: "caution",
+        placement:
+          f.networkControl === "no" || f.networkControl === "limited"
+            ? "ask-network-admin"
+            : "network-readiness",
         text: "Guest and isolated Wi-Fi often stops devices from reaching anything on your own network. Move the Players to a network that can reach the server, or ask for an exception.",
       });
     }
@@ -845,36 +994,36 @@ function considerations(topology: TopologyId, f: Facts): Consideration[] {
   ) {
     items.push({
       id: "verify-network",
-      tone: "note",
+      placement: "local-network",
       text: "You were not sure about parts of your network. This plan assumes every Player can reach the server. Test that early with the network guide, and switch to the restricted-network or Cloudflare Tunnel plan if it fails.",
     });
   }
   if (uses("local-network") && f.needsRemoteStudio === "unknown") {
     items.push({
       id: "remote-later",
-      tone: "note",
+      placement: "details",
       text: "If you later need Studio from outside, the Cloudflare Tunnel guide adds that without port forwarding.",
     });
   }
   if (f.platforms.includes("windows")) {
     items.push({
-      id: "windows-preview",
-      tone: "caution",
-      text: "Windows Player packages are not published yet, and x64 and ARM64 physical qualification is still in progress. Follow the Windows guide for preview availability and do not use it for unattended production screens.",
+      id: "windows-startup",
+      placement: "install-windows",
+      text: "Download the Windows Player for your PC's architecture. Test playback, startup, and recovery on the actual hardware before leaving the display unattended.",
     });
   }
   if (f.platforms.includes("linux")) {
     items.push({
-      id: "edge-preview",
-      tone: "note",
-      text: "This plan uses the current Linux Player. Tilecast Edge, its replacement, is a preview and not yet qualified for production hardware.",
+      id: "edge-hardware",
+      placement: "install-linux",
+      text: "Tilecast Edge is recommended for compatible dedicated Linux signage. Check the requirements and pilot your content before rollout. Legacy Linux is retired; Edge desktop mode is experimental and Display Group AirPlay is unavailable.",
     });
   }
-  if (!f.platformKnown && topology !== "choose-server") {
+  if (!f.platformKnown) {
     items.push({
       id: "player-undecided",
-      tone: "note",
-      text: "Pick a Player platform before you buy displays. Android TV, Google TV, Fire TV, and Linux are documented production setup paths. Windows preview is being prepared; Apple TV is not supported.",
+      placement: "choose-player",
+      text: "Pick a Player platform before you buy displays. Compare Android TV, Google TV, Fire TV, dedicated Linux computers and Windows PCs. Apple TV is not supported.",
     });
   }
   return items;
@@ -891,28 +1040,97 @@ export interface Recommendation {
   considerations: Consideration[];
   /** When no server exists yet, the plan to follow after getting one. */
   then?: Recommendation;
+  /** The installation method to use for Tilecast Server. */
+  installation: InstallationMethod;
+}
+
+/** Keep requirements visible and attach configuration advice to the relevant guide. */
+export function groupConsiderations(plan: Recommendation) {
+  const prerequisites: Consideration[] = [];
+  const details: Consideration[] = [];
+  const byStep = new Map<string, Consideration[]>();
+  for (const item of plan.considerations) {
+    if (item.placement === "details") {
+      details.push(item);
+    } else if (
+      item.placement === "prerequisite" ||
+      !plan.steps.some((step) => step.id === item.placement)
+    ) {
+      prerequisites.push(item);
+    } else {
+      const group = byStep.get(item.placement) ?? [];
+      group.push(item);
+      byStep.set(item.placement, group);
+    }
+  }
+  return { prerequisites, byStep, details };
 }
 
 function describe(
   topology: TopologyId,
   rule: string,
   facts: Facts,
+  options: AdvisorOptions,
 ): Recommendation {
+  const installation = installationMethod(facts, options);
+  const managed = installation.id === "managed";
+  let ids = stepIds(topology, facts);
+  // The Managed network wizard configures both addresses in one transaction.
+  if (managed && ids.includes("local-and-remote")) {
+    ids = ids.filter(
+      (id) => id !== "local-network" && id !== "cloudflare-tunnel",
+    );
+  }
+  const definition = TOPOLOGIES[topology];
+  const methodTopology =
+    managed && topology === "cloudflare-tunnel"
+      ? {
+          ...definition,
+          summary:
+            "Some Players or staff are away from the server. Studio creates a Cloudflare Tunnel and its DNS record, which give them an HTTPS address without opening a router port.",
+          recommended: [
+            "Tilecast Managed on a dedicated host that stays on",
+            "An HTTPS hostname such as signage.example.org",
+            "Automatic Cloudflare setup in Studio's Network settings",
+          ],
+        }
+      : managed && topology === "local-and-remote-studio"
+        ? {
+            ...definition,
+            summary:
+              "Keep local Players connected directly to the server, and give staff remote access to Studio through a Cloudflare Tunnel. Automatic Cloudflare setup in Studio configures both addresses.",
+            recommended: [
+              "Tilecast Managed on a dedicated host at your site",
+              "A stable local address for Players",
+              "Automatic Cloudflare setup with screens on the local network",
+            ],
+          }
+        : definition;
   return {
-    topology: TOPOLOGIES[topology],
+    topology: methodTopology,
     rule,
-    steps: stepIds(topology, facts).map((id) => STEPS[id]),
-    considerations: considerations(topology, facts),
+    steps: ids.map((id) =>
+      managed
+        ? (MANAGED_STEPS[id] ?? STEPS[id])
+        : id === "install-server" && facts.serverMethod !== "unknown"
+          ? CONTAINER_INSTALL_STEP
+          : STEPS[id],
+    ),
+    considerations: considerations(topology, facts, installation),
+    installation,
   };
 }
 
-export function recommend(answers: Answers): Recommendation {
+export function recommend(
+  answers: Answers,
+  options: AdvisorOptions = {},
+): Recommendation {
   const facts = normalizeFacts(answers);
   const rule = selectTopology(facts);
-  const plan = describe(rule.topology, rule.id, facts);
+  const plan = describe(rule.topology, rule.id, facts, options);
   if (facts.hasAlwaysOnHost === "no") {
     return {
-      ...describe("choose-server", "no-server", facts),
+      ...describe("choose-server", "no-server", facts, options),
       then: plan,
     };
   }
@@ -944,9 +1162,13 @@ export function decodeAnswers(search: string): Answers {
  * A plain-text description for a support request. It holds only the answers
  * and the recommendation: no addresses, hostnames, or credentials.
  */
-export function buildSummary(answers: Answers, link?: string): string {
+export function buildSummary(
+  answers: Answers,
+  link?: string,
+  options: AdvisorOptions = {},
+): string {
   const effective = effectiveAnswers(answers);
-  const recommendation = recommend(answers);
+  const recommendation = recommend(answers, options);
   const lines = ["Tilecast setup", ""];
   for (const question of flow(effective).path) {
     const choice = question.choices.find(
@@ -956,6 +1178,7 @@ export function buildSummary(answers: Answers, link?: string): string {
   }
   const plan = recommendation.then ?? recommendation;
   lines.push(`- Recommended topology: ${plan.topology.title}`);
+  lines.push(`- Installation method: ${recommendation.installation.title}`);
   if (recommendation.then) {
     lines.push("- Next step: choose an always-on server first");
   }

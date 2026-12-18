@@ -9,21 +9,17 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import org.tilecast.player.BuildConfig
 import org.tilecast.player.UpdateInstallReceiver
-import org.tilecast.player.network.ApiException
 import org.tilecast.player.network.PlayerCommand
-import org.tilecast.player.network.PlayerUpdateMetadata
 import org.tilecast.player.network.TilecastApi
 import java.io.File
 import java.security.MessageDigest
@@ -39,65 +35,12 @@ private const val PROGRESS_REPORT_INTERVAL_MS=2_000L
 
 data class CommandOutcome(val success: Boolean, val code: String, val message: String)
 
-data class UpdateUiState(val deploymentId:String,val currentVersion:String,val newVersion:String,val state:String,val downloadedBytes:Long,val expectedBytes:Long,val message:String,val permissionRequired:Boolean=false,val installReady:Boolean=false,val maintenanceAt:String?=null,val errorCode:String?=null,val releaseId:String?=null,val artifactId:String?=null,val expectedSha256:String?=null,val expectedVersionCode:Long?=null,val exactPath:String?=null)
-data class ArchiveMetadata(val applicationId:String,val versionCode:Long,val certificateSha256:String,val artifactSizeBytes:Long=0,val artifactSha256:String="")
-
-object PlayerUpdateVerifier {
-    fun validate(remote:PlayerUpdateMetadata,currentVersionCode:Long,sdk:Int,archive:ArchiveMetadata,installedCertificateSha256:String){
-        require(remote.applicationId==BuildConfig.APPLICATION_ID && archive.applicationId==BuildConfig.APPLICATION_ID){"package_name_mismatch"}
-        require(remote.versionCode>currentVersionCode && archive.versionCode==remote.versionCode){"version_downgrade_or_mismatch"}
-        require(remote.minimumSdk<=sdk){"device_incompatible"}
-        require(archive.artifactSizeBytes==0L || archive.artifactSizeBytes==remote.apkSizeBytes){"artifact_size_mismatch"}
-        require(archive.artifactSha256.isBlank() || archive.artifactSha256.equals(remote.apkSha256,true)){"artifact_hash_mismatch"}
-        require(archive.certificateSha256.equals(remote.signingCertificateSha256,true)){"certificate_mismatch"}
-        require(archive.certificateSha256.equals(installedCertificateSha256,true)){"installed_certificate_mismatch"}
-    }
-}
-
-object PlayerUpdateInstallPolicy {
-    fun canRequestUnattended(sdk:Int):Boolean=sdk>=Build.VERSION_CODES.S
-}
-
-/**
- * Where an update goes when the process died while its APK was being staged into a PackageInstaller
- * session. No installer result will ever arrive for it, so the person gets a retry, or the server a failure.
- */
-internal fun interruptedStagingState(state:UpdateUiState,stagedFileExists:Boolean):UpdateUiState =
-    if(stagedFileExists)state.copy(state="waiting_for_user",message="Installation was interrupted. Install the update to continue.",permissionRequired=false,installReady=true,errorCode=null)
-    else state.copy(state="failed",message="The staged update is missing. Deploy the update again.",permissionRequired=false,installReady=false,errorCode="staged_update_missing")
-
-/** The state of a verified update whose installation waits for Takeover playback to end. */
-internal fun takeoverDelayedState(state:UpdateUiState,now:Instant):UpdateUiState =
-    state.copy(state="ready",message="Installation delayed by takeover playback",permissionRequired=false,installReady=true,maintenanceAt=now.toString())
-
-internal enum class ScheduledInstallGate { Proceed, Cancelled }
-
-/**
- * Only the server's explicit cancelled-or-complete answer stops a scheduled install.
- * An unreachable server must not block a maintenance-window install on an offline Player.
- */
-internal suspend fun gateScheduledInstall(report:suspend()->Unit):ScheduledInstallGate =
-    try{report();ScheduledInstallGate.Proceed}
-    catch(error:CancellationException){throw error}
-    catch(error:Exception){
-        if(error is ApiException&&error.status==409&&error.code=="update_deployment_cancelled")ScheduledInstallGate.Cancelled else ScheduledInstallGate.Proceed
-    }
-
-internal fun stagedArtifactName(releaseId:String,artifactId:String):String {
-    val release = releaseId.replace(Regex("[^A-Za-z0-9._-]"), "_")
-    val artifact = artifactId.ifBlank { "artifact" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
-    return "$release-$artifact.apk"
-}
-
-/** Select only the server-requested artifact; directory order and mtime are irrelevant. */
-internal fun selectExactStagedArtifact(directory:File,releaseId:String,artifactId:String):File? =
-    File(directory,stagedArtifactName(releaseId,artifactId)).takeIf { it.isFile }
-
 class PlayerUpdateManager(private val app:Application,private val api:TilecastApi){
     private val store=app.getSharedPreferences("tilecast-player-updates",Application.MODE_PRIVATE)
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
     private var maintenanceJob:Job?=null
     private val listeners=java.util.concurrent.CopyOnWriteArrayList<(UpdateUiState)->Unit>()
+    private val handoff=InstallHandoffGate()
     /** Observes every persisted update state. The production ViewModel shows the approval UI from this. */
     fun addListener(listener:(UpdateUiState)->Unit){listeners+=listener}
     fun removeListener(listener:(UpdateUiState)->Unit){listeners-=listener}
@@ -168,7 +111,7 @@ class PlayerUpdateManager(private val app:Application,private val api:TilecastAp
             reporter.awaitIdle()
             state=state.copy(state="verifying",downloadedBytes=metadata.apkSizeBytes,message="Verifying signed player update");persist(state);onState(state);api.updateStatus(server,credential,deployment,"verifying",state.downloadedBytes)
             val archive=inspect(part,metadata.apkSha256,metadata.apkSizeBytes)
-            PlayerUpdateVerifier.validate(metadata,BuildConfig.VERSION_CODE.toLong(),Build.VERSION.SDK_INT,archive,installedCertificateSha256())
+            PlayerUpdateVerifier.validate(BuildConfig.APPLICATION_ID,metadata,BuildConfig.VERSION_CODE.toLong(),Build.VERSION.SDK_INT,archive,installedCertificateSha256())
             val final=File(exactPath);if(final.exists())final.delete();if(!part.renameTo(final))throw IllegalStateException("update_file_finalize_failed")
             state=state.copy(exactPath=final.absolutePath)
             if(command.payload["installationMode"]?.jsonPrimitive?.contentOrNull=="download_only"){
@@ -205,27 +148,20 @@ class PlayerUpdateManager(private val app:Application,private val api:TilecastAp
         if(server!=null&&credential!=null)runCatching{api.updateStatus(server,credential,changed.deploymentId,changed.state,changed.downloadedBytes,if(changed.permissionRequired)"required" else "granted",error=if(changed.state=="failed")changed.errorCode?:"installer_failed" else "")}
         return changed
     }
-    /**
-     * Starts the system installer for a ready update and reports the handoff. Null when the installer refused to start.
-     * Takeover can begin after the update reached its approval screen, so it is checked again here;
-     * the update then waits for Takeover to end and asks for approval again.
-     */
-    suspend fun beginInstall(server:String?,credential:String?,state:UpdateUiState,takeoverActive:()->Boolean):UpdateUiState?{
+    /** Starts the system installer after checking for active Takeover playback. */
+    suspend fun beginInstall(server:String?,credential:String?,state:UpdateUiState,takeoverActive:()->Boolean):UpdateUiState?=handoff.runExclusive{
         if(takeoverActive()){
             val delayed=delayForTakeover(server,credential,state,takeoverActive)
             if(server!=null&&credential!=null)runCatching{api.updateStatus(server,credential,state.deploymentId,"ready",state.downloadedBytes,"granted","delayed_by_takeover")}
-            return delayed
+            return@runExclusive delayed
         }
-        if(localAdbEnabled()){
-            val adbState=state.copy(state="installing",message="Installing verified update through local ADB",installReady=false)
-            persist(adbState)
-            if(installWithLocalAdb(adbState))return adbState
+        val submitted = submitApprovedInstall(
+            state, localAdbEnabled(), ::announce, ::persist, ::installWithLocalAdb, ::install,
+        ) ?: return@runExclusive null
+        if (submitted.usedSystemInstaller && server != null && credential != null) {
+            runCatching { api.updateStatus(server, credential, state.deploymentId, "installing", state.downloadedBytes, "granted", "system_installer_started") }
         }
-        if(!install(state))return null
-        val installing=state.copy(state="installing",message="Complete installation in the Android prompt")
-        persist(installing)
-        if(server!=null&&credential!=null)runCatching{api.updateStatus(server,credential,state.deploymentId,"installing",state.downloadedBytes,"granted","system_installer_started")}
-        return installing
+        submitted.state
     }
     private fun delayForTakeover(server:String?,credential:String?,state:UpdateUiState,takeoverActive:()->Boolean):UpdateUiState{
         val delayed=takeoverDelayedState(state,Instant.now())
@@ -234,7 +170,8 @@ class PlayerUpdateManager(private val app:Application,private val api:TilecastAp
         if(server!=null&&credential!=null)scheduleMaintenance(server,credential,delayed,takeoverActive){}
         return delayed
     }
-    fun permissionGranted(server:String?,credential:String?,state:UpdateUiState,takeoverActive:()->Boolean):UpdateUiState? {
+    suspend fun permissionGranted(server:String?,credential:String?,state:UpdateUiState,takeoverActive:()->Boolean):UpdateUiState? {
+
         if((Build.VERSION.SDK_INT>=26&&!app.packageManager.canRequestPackageInstalls())||!state.permissionRequired)return null
         if(PlayerUpdateInstallPolicy.canRequestUnattended(Build.VERSION.SDK_INT)&&takeoverActive())return delayForTakeover(server,credential,state,takeoverActive)
         val next=if(PlayerUpdateInstallPolicy.canRequestUnattended(Build.VERSION.SDK_INT))state.copy(state="installing",message="Installing verified player update",permissionRequired=false,installReady=false) else state.copy(state="waiting_for_user",message="This Android version requires local installer approval",permissionRequired=false,installReady=true)
@@ -283,8 +220,8 @@ class PlayerUpdateManager(private val app:Application,private val api:TilecastAp
     }
     private fun localAdbEnabled()=LocalAdbUpdateInstaller.enabled(app)
 
-    private suspend fun installWithLocalAdb(state:UpdateUiState):Boolean=withContext(Dispatchers.IO){
-        val apk=verifiedStagedApk(state)?:return@withContext false
+    private suspend fun installWithLocalAdb(state:UpdateUiState):Boolean=blockingIo{
+        val apk=verifiedStagedApk(state)?:return@blockingIo false
         val reliability=app.getSharedPreferences("tilecast-reliability",Application.MODE_PRIVATE)
         reliability.edit().putBoolean("update-active",true).putBoolean("update-relaunch-requested",true).putInt("update-relaunch-attempts",0).apply()
         // Survives an app process being killed while ADB transfers or commits.
@@ -315,7 +252,10 @@ class PlayerUpdateManager(private val app:Application,private val api:TilecastAp
         return apk
     }
 
-    fun install(state:UpdateUiState):Boolean{
+    /** Verify the staged artifact and commit its PackageInstaller session off the caller thread. */
+    suspend fun install(state:UpdateUiState):Boolean=blockingIo{installBlocking(state)}
+
+    private fun installBlocking(state:UpdateUiState):Boolean{
         val apk=verifiedStagedApk(state)?:return false
         val reliability=app.getSharedPreferences("tilecast-reliability",Application.MODE_PRIVATE)
         store.edit().putBoolean("staging",true).remove("staging-session").commit()
@@ -328,7 +268,7 @@ class PlayerUpdateManager(private val app:Application,private val api:TilecastAp
             reliability.edit().putBoolean("update-active",true).putBoolean("update-relaunch-requested",true).putInt("update-relaunch-attempts",0).apply()
             installer.openSession(sessionId).use{session->apk.inputStream().use{input->session.openWrite("tilecast-player.apk",0,apk.length()).use{output->input.copyTo(output);session.fsync(output)}};val intent=Intent(app,UpdateInstallReceiver::class.java);val pending=PendingIntent.getBroadcast(app,sessionId,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE);session.commit(pending.intentSender)}
             store.edit().remove("staging").remove("staging-session").apply()
-            persist(state.copy(state="installing",message="Android installer is preparing the update"));true
+            persist(state.copy(state="installing",message="Android installer is preparing the update",installReady=false));true
         }.getOrDefault(false)
         if(!started){
             store.edit().remove("staging").remove("staging-session").apply()
@@ -365,5 +305,6 @@ class PlayerUpdateManager(private val app:Application,private val api:TilecastAp
         val certificate=signatures?.firstOrNull()?.toByteArray()?:throw IllegalStateException("installed_certificate_missing")
         return MessageDigest.getInstance("SHA-256").digest(certificate).joinToString(""){"%02x".format(it)}
     }
-    private fun persist(state:UpdateUiState){store.edit().putString("deployment",state.deploymentId).putString("new-version",state.newVersion).putString("state",state.state).putLong("downloaded",state.downloadedBytes).putLong("expected",state.expectedBytes).putBoolean("permission",state.permissionRequired).putBoolean("ready",state.installReady).apply{if(state.maintenanceAt==null)remove("maintenance-at") else putString("maintenance-at",state.maintenanceAt);if(state.errorCode==null)remove("error-code") else putString("error-code",state.errorCode);if(state.releaseId==null)remove("release-id") else putString("release-id",state.releaseId);if(state.artifactId==null)remove("artifact-id") else putString("artifact-id",state.artifactId);if(state.expectedSha256==null)remove("expected-sha256") else putString("expected-sha256",state.expectedSha256);if(state.expectedVersionCode==null)remove("expected-version-code") else putLong("expected-version-code",state.expectedVersionCode);if(state.exactPath==null)remove("exact-path") else putString("exact-path",state.exactPath)}.apply();listeners.forEach{runCatching{it(state)}}}
+    private fun persist(state:UpdateUiState){store.edit().putString("deployment",state.deploymentId).putString("new-version",state.newVersion).putString("state",state.state).putLong("downloaded",state.downloadedBytes).putLong("expected",state.expectedBytes).putBoolean("permission",state.permissionRequired).putBoolean("ready",state.installReady).apply{if(state.maintenanceAt==null)remove("maintenance-at") else putString("maintenance-at",state.maintenanceAt);if(state.errorCode==null)remove("error-code") else putString("error-code",state.errorCode);if(state.releaseId==null)remove("release-id") else putString("release-id",state.releaseId);if(state.artifactId==null)remove("artifact-id") else putString("artifact-id",state.artifactId);if(state.expectedSha256==null)remove("expected-sha256") else putString("expected-sha256",state.expectedSha256);if(state.expectedVersionCode==null)remove("expected-version-code") else putLong("expected-version-code",state.expectedVersionCode);if(state.exactPath==null)remove("exact-path") else putString("exact-path",state.exactPath)}.apply();announce(state)}
+    private fun announce(state:UpdateUiState){listeners.forEach{runCatching{it(state)}}}
 }

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,9 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/tilecast/tilecast/apps/server/internal/authz"
+	"github.com/tilecast/tilecast/apps/server/internal/coreevents"
+	"github.com/tilecast/tilecast/packages/plugin-sdk/go/plugin"
 )
 
 type incidentRecord struct {
@@ -65,7 +69,7 @@ type incidentDetail struct {
 	RelatedEvents []screenEventRecord   `json:"relatedEvents"`
 	ProofSessions []proofOfPlayRecord   `json:"proofSessions"`
 	AuditChanges  []auditActivityRecord `json:"auditChanges"`
-	// How the incident ended, in words, or an honest statement that it has not.
+	// How the incident ended, or its current unresolved state.
 	RecoveryPath string `json:"recoveryPath"`
 }
 
@@ -74,7 +78,12 @@ type incidentScreenRef struct {
 	ScreenName string    `json:"screenName"`
 }
 
-const incidentSelectSQL = `
+// incidentSelectSQL names an incident's location and Display Group only where
+// the account may see them. An incident keeps the location and group its screen
+// had when it opened, so once the screen moves into a restricted account's reach
+// they can be outside it; the record then shows empty names.
+func incidentSelectSQL(access authz.ScreenAccess, userParam string) string {
+	return `
 	SELECT i.id,i.incident_type,i.severity,i.status,i.title,i.description,
 	       i.opened_at,i.last_seen_at,i.recovered_at,i.resolved_at,i.acknowledged_at,
 	       COALESCE(ack.name,''),i.assigned_to,COALESCE(assignee.name,''),
@@ -87,8 +96,9 @@ const incidentSelectSQL = `
 	LEFT JOIN users ack ON ack.id=i.acknowledged_by
 	LEFT JOIN users assignee ON assignee.id=i.assigned_to
 	LEFT JOIN screens s ON s.id=i.primary_screen_id
-	LEFT JOIN locations l ON l.id=i.location_id
-	LEFT JOIN screen_groups g ON g.id=i.group_id`
+	LEFT JOIN locations l ON l.id=i.location_id AND ` + access.LocationVisibleSQL("l", userParam) + `
+	LEFT JOIN screen_groups g ON g.id=i.group_id AND ` + access.GroupSQL("g", userParam)
+}
 
 func scanIncident(scan proofScanner) (incidentRecord, error) {
 	var item incidentRecord
@@ -115,8 +125,14 @@ func (s *server) listIncidents(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	clauses := []string{"TRUE"}
-	args := []any{}
+	access, ok := s.callerAccess(w, r)
+	if !ok {
+		return
+	}
+	// $1 is the caller's account id; the predicates are constant for
+	// whole-fleet access.
+	clauses := []string{access.IncidentSQL("i", "$1")}
+	args := []any{access.UserID}
 	// Placeholder numbering is derived from the argument list, so filters can
 	// be added in any order without renumbering by hand.
 	add := func(format string, value any) {
@@ -206,7 +222,7 @@ func (s *server) listIncidents(w http.ResponseWriter, r *http.Request) {
 		add(column+" < $%d", window.To)
 	}
 
-	rows, err := s.db.Query(r.Context(), incidentSelectSQL+` WHERE `+strings.Join(clauses, " AND ")+`
+	rows, err := s.db.Query(r.Context(), incidentSelectSQL(access, "$1")+` WHERE `+strings.Join(clauses, " AND ")+`
 		ORDER BY CASE WHEN i.status IN('open','acknowledged') THEN 0 ELSE 1 END,
 		         CASE i.severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END,
 		         i.opened_at,
@@ -240,7 +256,13 @@ func (s *server) getIncident(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "incident_not_found", "Incident was not found.")
 		return
 	}
-	record, err := scanIncident(s.db.QueryRow(r.Context(), incidentSelectSQL+` WHERE i.id=$1`, id).Scan)
+	access, ok := s.callerAccess(w, r)
+	if !ok {
+		return
+	}
+	// An incident outside the caller's screen access answers like one that
+	// does not exist.
+	record, err := scanIncident(s.db.QueryRow(r.Context(), incidentSelectSQL(access, "$2")+` WHERE i.id=$1 AND `+access.IncidentSQL("i", "$2"), id, access.UserID).Scan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "incident_not_found", "Incident was not found.")
 		return
@@ -252,7 +274,7 @@ func (s *server) getIncident(w http.ResponseWriter, r *http.Request) {
 	// Evidence that cannot be read is an error, never an empty section: an
 	// operator must not mistake unavailable history for no history.
 	detail := incidentDetail{incidentRecord: record, Timeline: []incidentTimelineEntry{}, Screens: []incidentScreenRef{}}
-	if err := s.readIncidentTimeline(r, &detail); err != nil {
+	if err := s.readIncidentTimeline(r, &detail, access); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -264,7 +286,7 @@ func (s *server) getIncident(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": detail})
 }
 
-func (s *server) readIncidentTimeline(r *http.Request, detail *incidentDetail) error {
+func (s *server) readIncidentTimeline(r *http.Request, detail *incidentDetail, access authz.ScreenAccess) error {
 	timelineRows, err := s.db.Query(r.Context(), `
 		SELECT e.id,e.role,e.occurred_at,COALESCE(u.name,''),e.summary
 		FROM incident_events e LEFT JOIN users u ON u.id=e.actor_id
@@ -285,7 +307,8 @@ func (s *server) readIncidentTimeline(r *http.Request, detail *incidentDetail) e
 	}
 	screenRows, err := s.db.Query(r.Context(), `
 		SELECT x.screen_id,COALESCE(s.name,'') FROM incident_screens x
-		JOIN screens s ON s.id=x.screen_id WHERE x.incident_id=$1 ORDER BY s.name LIMIT 200`, detail.ID)
+		JOIN screens s ON s.id=x.screen_id WHERE x.incident_id=$1 AND `+access.ScreenSQL("s", "$2")+`
+		ORDER BY s.name LIMIT 200`, detail.ID, access.UserID)
 	if err != nil {
 		return fmt.Errorf("read incident screens: %w", err)
 	}
@@ -322,6 +345,10 @@ func (s *server) updateIncident(w http.ResponseWriter, r *http.Request) {
 	id, err := incidentIDFromPath(r.URL.Path)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "incident_not_found", "Incident was not found.")
+		return
+	}
+	access, ok := s.callerAccess(w, r)
+	if !ok {
 		return
 	}
 	var input incidentActionInput
@@ -405,6 +432,16 @@ func (s *server) updateIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context()) //nolint:errcheck
+	var previous string
+	err = tx.QueryRow(r.Context(), `SELECT i.status FROM incidents i WHERE i.id=$1 AND `+access.IncidentSQL("i", "$2")+` FOR UPDATE`, id, access.UserID).Scan(&previous)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "incident_not_found", "Incident was not found.")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	tag, err := tx.Exec(r.Context(), statement, args...)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -412,6 +449,10 @@ func (s *server) updateIncident(w http.ResponseWriter, r *http.Request) {
 	}
 	if tag.RowsAffected() == 0 {
 		writeError(w, http.StatusConflict, "incident_action_not_applicable", "That action does not apply to this incident's current status.")
+		return
+	}
+	if err := s.emitOperatorIncidentTransition(r.Context(), tx, id, input.Action, previous); err != nil {
+		s.internalError(w, r, err)
 		return
 	}
 	if _, err := tx.Exec(r.Context(), `
@@ -431,7 +472,7 @@ func (s *server) updateIncident(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	record, err := scanIncident(tx.QueryRow(r.Context(), incidentSelectSQL+` WHERE i.id=$1`, id).Scan)
+	record, err := scanIncident(tx.QueryRow(r.Context(), incidentSelectSQL(access, "$2")+` WHERE i.id=$1`, id, access.UserID).Scan)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -577,4 +618,22 @@ func incidentRecoveryPath(record incidentRecord) string {
 	default:
 		return "Not recovered yet."
 	}
+}
+
+// emitOperatorIncidentTransition emits the core event of an operator action
+// that moves an incident between active (open or acknowledged) and closed.
+// Resolving or ignoring an active incident closes it; reopening a closed
+// one opens it. Acknowledging, assigning, and notes change no lifecycle.
+func (s *server) emitOperatorIncidentTransition(ctx context.Context, tx pgx.Tx, id uuid.UUID, action, previous string) error {
+	active := previous == "open" || previous == "acknowledged"
+	now := time.Now().UTC()
+	switch {
+	case action == "resolve" && active:
+		return coreevents.EmitIncidents(ctx, tx, s.events, plugin.CoreIncidentRecovered, coreevents.IncidentResolved, now, id)
+	case action == "ignore" && active:
+		return coreevents.EmitIncidents(ctx, tx, s.events, plugin.CoreIncidentRecovered, coreevents.IncidentIgnored, now, id)
+	case action == "reopen" && !active:
+		return coreevents.EmitIncidents(ctx, tx, s.events, plugin.CoreIncidentOpened, coreevents.IncidentReopened, now, id)
+	}
+	return nil
 }

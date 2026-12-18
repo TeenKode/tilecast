@@ -661,7 +661,8 @@
       "content": "Conteúdo e reprodução",
       "players": "Gerenciamento Player",
       "operations": "Operações",
-      "tools": "Ferramentas do sistema"
+      "tools": "Ferramentas do sistema",
+      "system": "Sistema"
     },
     "items": {
       "general": "Geral",
@@ -683,14 +684,20 @@
       "retention": "Retenção de dados",
       "backups": "Backup e restauração",
       "notifications": "Notificações",
-      "system": "Sistema",
+      "system": "Visão geral",
       "content-review": "Revisão de conteúdo",
       "snapshots": "Histórico de instantâneos",
       "integrations": "Tokens de integração",
       "import-export": "Importar e exportar",
       "dependency-graph": "Explorador de Dependências",
       "preferences": "Preferências",
-      "roles": "Funções"
+      "roles": "Funções",
+      "system-network": "Rede",
+      "system-updates": "Atualizações",
+      "system-storage": "Armazenamento",
+      "system-performance": "Desempenho",
+      "system-email": "e-mail",
+      "system-diagnostics": "Diagnóstico e reparação"
     },
     "sections": {
       "general": {
@@ -771,7 +778,7 @@
       },
       "system": {
         "title": "Sistema",
-        "description": "Diagnósticos seguros e ações de manutenção deliberadas."
+        "description": "Integridade, versões e manutenção desta instalação."
       },
       "content-review": {
         "title": "Revisão de conteúdo",
@@ -800,6 +807,30 @@
       "roles": {
         "title": "Funções",
         "description": "Decida o que as pessoas podem fazer. Use as funções integradas ou crie as suas próprias e atribua-as na página Usuários."
+      },
+      "system-network": {
+        "title": "Rede",
+        "description": "Como navegadores e telas acessam esta instalação."
+      },
+      "system-updates": {
+        "title": "Atualizações",
+        "description": "A versão instalada do Tilecast e como é verificada."
+      },
+      "system-storage": {
+        "title": "Armazenamento",
+        "description": "Espaço livre e uso do armazenamento."
+      },
+      "system-performance": {
+        "title": "Desempenho",
+        "description": "Uso de recursos do Tilecast e do host."
+      },
+      "system-email": {
+        "title": "e-mail",
+        "description": "O servidor de e-mail que envia as notificações."
+      },
+      "system-diagnostics": {
+        "title": "Diagnóstico e reparação",
+        "description": "Problemas, reparos, logs e histórico de manutenção."
       }
     }
   },
@@ -1145,7 +1176,8 @@
       "manual": "Manuais",
       "scheduled": "Agendado",
       "preRestore": "Antes de restaurar",
-      "imported": "Importado"
+      "imported": "Importado",
+      "preUpdate": "Antes da atualização"
     },
     "verification": {
       "unverified": "Não verificado",
@@ -1186,7 +1218,7 @@
     "loading": "Carregando backups…",
     "loadError": "Não foi possível carregar os backups.",
     "title": "Backups de instalação",
-    "description": "Os backups completos incluem banco de dados, arquivos de mídia, miniaturas, variantes e atualizações do player em cache.",
+    "description": "Os backups regulares incluem o banco de dados, arquivos de mídia, miniaturas e variantes, mas não os arquivos de atualização do Player. As versões do provedor podem ser baixadas novamente. Antes de restaurar, guarde o arquivo original do Player, o manifesto e a assinatura das versões enviadas diretamente; será necessário enviá-los novamente se estiverem ausentes. Os backups anteriores à restauração também preservam os envios diretos verificados.",
     "queuing": "Na fila…",
     "create": "Criar backup",
     "lastSuccessful": "Último backup bem-sucedido:",
@@ -1200,7 +1232,7 @@
     "verify": "Verifique",
     "download": "Baixar",
     "restore": "Restaurar",
-    "deleteArchive": "Excluir {{fileName}}",
+    "actionsFor": "Ações para {{fileName}}",
     "recent": "Atividade de backup recente",
     "jobInProgress": "{{kind}} em andamento",
     "restoreTitle": "Restaurar {{fileName}}?",
@@ -1209,7 +1241,8 @@
     "restoreAction": "Restaurar",
     "deleteTitle": "Excluir {{fileName}}? Isto não pode ser desfeito.",
     "deleteLastTitle": "Este é o último backup completo. Excluir mesmo assim?",
-    "deleteLastBody": "Você não terá nenhum backup em bom estado para restaurar."
+    "deleteLastBody": "Você não terá nenhum backup em bom estado para restaurar.",
+    "restoreBodySecrets": "WARNING: {{count}} plugin secret(s) in this backup need keys this server does not have. After the restore they show “needs a new value” until someone enters them again:\n{{list}}\n(and {{more}} more)"
   },
   "integrations": {
     "ownerOnly": "Somente o Proprietário pode gerenciar tokens de integração.",
@@ -1307,12 +1340,58 @@
     "screens_many": "Telas {{count}}"
   },
   "updates": {
+    "sourceMode": {
+      "default": "Padrão (recomendado)",
+      "defaultDescription": "Obtenha versões públicas sem uma conta do GitHub.",
+      "authenticated": "Autenticado",
+      "authenticatedDescription": "Conecte-se com Tilecast Updates para obter limites de API mais altos.",
+      "advanced": "Avançado",
+      "advancedDescription": "Use um aplicativo OAuth personalizado ou um token gerenciado pelo servidor.",
+      "existingClient": "Deixe em branco para usar o cliente configurado anteriormente."
+    },
+    "overview": {
+      "selectedTitle": "Revisar atualizações selecionadas",
+      "reviewScreen": "Revisar atualização da tela",
+      "selectionChanged": "Algumas atualizações selecionadas não estão mais disponíveis. Revise a seleção restante ou limpe-a.",
+      "statusFilter": "Filtro de estado da atualização",
+      "other": "Indisponível ou desconhecido",
+      "selectVisible": "Selecionar atualizações visíveis",
+      "buildHint": "Revise cada compilação separadamente. Alterar os filtros ou a pesquisa limpa a seleção.",
+      "selectScreen": "Selecionar {{name}}",
+      "installedVersion": "Instalada: {{version}}",
+      "recommendedVersion": "Recomendada: {{version}}",
+      "targetVersion": "Destino: {{version}}",
+      "reviewTitle": "Revisar atualização do Player",
+      "title": "Visão geral",
+      "allPlayers": "Todos os reprodutores",
+      "availableBuilds": "Atualizar várias telas",
+      "reviewScreens": "Revisar atualizações de {{count}} telas",
+      "search": "Buscar telas",
+      "noScreens": "Nenhuma tela correspondente",
+      "noScreensHint": "Tente outra busca ou família de reprodutores.",
+      "updateScreen": "Atualizar {{name}}",
+      "update": "Atualizar",
+      "ownerPrepare": "O proprietário precisa preparar esta versão primeiro.",
+      "reviewHint": "Revise as telas selecionadas e escolha quando instalar.",
+      "changeVersion": "Escolher outra versão",
+      "prepareHint": "O Tilecast baixará e verificará a versão assinada antes da implantação. Mantenha esta revisão aberta até o fim da preparação.",
+      "preparing": "Preparando versão…",
+      "prepareFailed": "Não foi possível preparar a versão. Verifique seu estado em Versões e tente novamente.",
+      "planChanged": "O plano de atualização mudou. Revise novamente as telas, a versão e o horário.",
+      "status": {
+        "available": "Atualizações disponíveis",
+        "current": "Sem versão estável mais recente",
+        "updating": "Atualizando / requer atenção",
+        "unavailable": "Sem versão compatível",
+        "unknown": "Versão desconhecida"
+      }
+    },
     "console": {
       "incompatibleTargets": "Telas incompatíveis: {{count}}.",
       "playerFamily": "Família Player",
       "families": {
         "android": "Android",
-        "linux": "Legado Linux",
+        "linux": "Linux Legacy (descontinuado)",
         "edge": "Borda Tilecast",
         "windows": "Janelas"
       },
@@ -1766,6 +1845,7 @@
     "overrides_other": "Substituições {{count}}",
     "resetAll": "Redefinir todas as substituições",
     "resetTitle": "Redefinir todas as substituições de configuração do player?",
+    "resetErrorTitle": "As substituições não foram redefinidas.",
     "resetDescription": "Isso limpa todas as substituições de configuração do jogador para este alvo. Isto não pode ser desfeito.",
     "keepOverrides": "Manter substituições",
     "resetting": "Redefinindo…",
@@ -1969,7 +2049,8 @@
       "categoriesHint": "Selecione nenhum para receber todas as categorias.",
       "adding": "Adicionando…",
       "add": "Adicionar webhook"
-    }
+    },
+    "smtpSetupManaged": "Configure o servidor de e-mail em <link>Sistema → E-mail</link>."
   },
   "operations": {
     "system": {
@@ -2027,6 +2108,8 @@
       "importHint": "Tilecast valida o documento e mostra uma visualização antes de qualquer alteração.",
       "fileLabel": "Arquivo de configurações",
       "validating": "Validando…",
+      "resetTitle": "Configurações que serão redefinidas",
+      "resetHint": "Esses valores personalizados estão ausentes do arquivo e retornarão aos valores herdados.",
       "validatePreview": "Validar e visualizar",
       "validKeys": "As chaves de configuração {{count}} são válidas.",
       "policiesPresent": "As políticas de grupo {{group}} e as políticas de tela {{screen}} estão presentes.",
@@ -2116,5 +2199,123 @@
       "loadingFont": "Carregando fonte…"
     },
     "files_many": "Arquivos {{count}}"
+  },
+  "mosaic": {
+    "title": "Mosaic",
+    "summary": "O Mosaic é o sistema de relatórios de uso e confiabilidade do Tilecast. Quando ativado, este servidor envia um relatório por dia com estatísticas limitadas ao projeto Tilecast.",
+    "loading": "Carregando o status do Mosaic…",
+    "loadError": "Não foi possível carregar o status do Mosaic. {{error}}",
+    "privacyLink": "Como o Mosaic trata os dados",
+    "categories": {
+      "legend": "Informações a compartilhar",
+      "requiresInstallation": "Requer as estatísticas de instalação.",
+      "reliabilityDisabledTitle": "Os relatórios de falhas estão desativados",
+      "reliabilityDisabledBody": "Sem relatórios de falhas, pode ser mais difícil corrigir problemas no Tilecast. O diagnóstico local continua funcionando.",
+      "installation": {
+        "title": "Estatísticas de instalação",
+        "description": "Versões de software, quantidade de telas e plataformas."
+      },
+      "reliability": {
+        "title": "Confiabilidade e desempenho",
+        "description": "Estabilidade de reprodução, compatibilidade de hardware, resultados de atualizações e estatísticas de falhas por categoria."
+      },
+      "features": {
+        "title": "Uso de recursos",
+        "description": "Contagens agregadas de widgets, plugins e outros recursos."
+      }
+    },
+    "preview": {
+      "toggle": "Mostrar o relatório que seria enviado",
+      "nothing": "Nenhuma categoria selecionada, então nada seria enviado.",
+      "error": "Não foi possível gerar a prévia. {{error}}",
+      "loading": "Gerando a prévia…",
+      "summary": "{{size}}, enviado para {{destination}}.",
+      "label": "Prévia do relatório do Mosaic"
+    },
+    "dialog": {
+      "title": "Ajude a melhorar o Tilecast",
+      "description": "O Mosaic compartilha estatísticas limitadas da instalação com o projeto Tilecast para nos ajudar a melhorar a confiabilidade, o suporte a hardware e as próximas versões.",
+      "privacy": "Seu conteúdo, credenciais, nomes de telas e informações pessoais nunca são incluídos.",
+      "decline": "Não compartilhar",
+      "continue": "Compartilhar dados selecionados",
+      "savedSharing": "Preferências do Mosaic salvas.",
+      "savedDeclined": "O Mosaic está desativado. Nada será compartilhado.",
+      "conflict": "Outro administrador já salvou as preferências do Mosaic. A escolha dele está sendo exibida.",
+      "saveFailed": "As preferências não foram salvas. {{error}}"
+    },
+    "state": {
+      "enabled": "Compartilhando",
+      "declined": "Sem compartilhar",
+      "pending": "Sem escolha",
+      "disabled": "Desativado pela implantação"
+    },
+    "availability": {
+      "disabledTitle": "Desativado pela política de implantação",
+      "disabledBody": "TILECAST_MOSAIC_DISABLED está definido neste servidor. O Mosaic não envia nada, e estas configurações não podem alterar isso.",
+      "developmentTitle": "Esta compilação não envia relatórios",
+      "developmentBody": "Compilações de desenvolvimento nunca contatam o coletor do Mosaic. Sua escolha é salva e vale para as versões publicadas.",
+      "demoTitle": "O modo de demonstração não envia relatórios",
+      "demoBody": "Instalações de demonstração nunca contatam o coletor do Mosaic."
+    },
+    "pending": {
+      "title": "O Mosaic aguarda uma escolha",
+      "body": "Nada é compartilhado até que um administrador escolha. Você pode decidir agora ou depois.",
+      "action": "Revisar e escolher"
+    },
+    "review": {
+      "title": "O Mosaic mudou",
+      "releaseAttribution": "Os relatórios de confiabilidade podem incluir contagens de falhas de reprodução e recuperações por versão do Player. Erros brutos e eventos individuais não são compartilhados.",
+      "body": "Relatórios mais recentes podem incluir informações que você não revisou. Elas só são enviadas depois da sua revisão.",
+      "action": "Revisar as mudanças"
+    },
+    "actions": {
+      "save": "Salvar preferências do Mosaic",
+      "discard": "Descartar alterações",
+      "saved": "Preferências do Mosaic salvas.",
+      "failed": "A solicitação não foi concluída. {{error}}",
+      "reportSent": "Relatório enviado.",
+      "sendNow": "Enviar relatório agora",
+      "sendLater": "Você poderá enviar outro relatório depois de {{time}}.",
+      "disable": "Desativar relatórios",
+      "disableConfirmTitle": "Desativar o Mosaic?",
+      "disableConfirmBody": "Este servidor para de enviar relatórios. Os relatórios já enviados são excluídos do coletor após 30 dias, ou agora se você também excluir os dados enviados."
+    },
+    "details": {
+      "frequency": "Frequência",
+      "daily": "Cerca de uma vez por dia",
+      "everyHours": "Cerca de a cada {{hours}} horas",
+      "status": "Último resultado",
+      "lastSuccess": "Último relatório bem-sucedido",
+      "never": "Nunca",
+      "next": "Próximo relatório",
+      "notScheduled": "Não agendado",
+      "destination": "Destino",
+      "deletion": "Exclusão de dados"
+    },
+    "status": {
+      "idle": "Sem relatórios",
+      "scheduled": "Agendado",
+      "sent": "Enviado",
+      "collector_unavailable": "Coletor inacessível; nova tentativa depois",
+      "rate_limited": "Coletor ocupado; nova tentativa depois",
+      "paused_by_collector": "Coletor em pausa; nova tentativa depois",
+      "rejected": "Relatório recusado pelo coletor",
+      "clock_skew": "Relógio do servidor incorreto; nova tentativa depois",
+      "identity_reset": "Identidade substituída; nova tentativa depois",
+      "report_invalid": "O relatório falhou na validação e não foi enviado",
+      "cancelled": "Cancelado após uma mudança de preferências"
+    },
+    "deletion": {
+      "action": "Excluir dados enviados",
+      "completed": "Dados enviados excluídos.",
+      "pending": "Exclusão solicitada. Ela será repetida até que o coletor confirme.",
+      "confirmTitle": "Excluir os dados enviados?",
+      "confirmBody": "O coletor exclui os relatórios que mantém desta instalação e este servidor recebe uma nova identidade do Mosaic. Totais do projeto já publicados que incluem esta instalação não podem ser alterados.",
+      "state": {
+        "none": "Não solicitada",
+        "pending": "Pendente",
+        "completed": "Concluída"
+      }
+    }
   }
 }

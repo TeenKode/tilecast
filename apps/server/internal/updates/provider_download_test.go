@@ -61,15 +61,16 @@ func TestGitHubAssetDownloadOutlivesMetadataTimeout(t *testing.T) {
 }
 
 func TestGitHubAssetDownloadHonorsCallerCancellation(t *testing.T) {
-	finishResponse := make(chan struct{})
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	// Keep the response incomplete until the client observes cancellation.
+	// Returning on r.Context().Done() races a clean EOF against cancellation.
+	finish := make(chan struct{})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "[")
 		w.(http.Flusher).Flush()
-		// Keep the body open until the client observes its cancellation.
-		<-finishResponse
+		<-finish
 	}))
 	defer server.Close()
-	defer close(finishResponse)
+	defer close(finish)
 	endpoint, err := url.Parse(server.URL)
 	if err != nil {
 		t.Fatal(err)

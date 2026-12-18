@@ -37,7 +37,9 @@ function mockDesktop() {
   window.matchMedia = (query) => ({
     ...defaultMatchMedia(query),
     matches:
-      query === "(min-width: 1024px)" || defaultMatchMedia(query).matches,
+      query === "(min-width: 1024px)" ||
+      query === "(any-hover: hover) and (any-pointer: fine)" ||
+      defaultMatchMedia(query).matches,
   });
 }
 

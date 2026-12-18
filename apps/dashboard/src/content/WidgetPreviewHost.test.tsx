@@ -65,6 +65,7 @@ describe("WidgetPreviewHost", () => {
       />,
     );
     const region = screen.getByRole("img", { name: "Clock preview" });
+    expect(region.style.backgroundColor).toBe("rgb(0, 0, 0)");
     const element = await waitFor(() =>
       region.querySelector("tc-widget-clock"),
     );
@@ -311,6 +312,30 @@ describe("WidgetPreviewHost", () => {
       expect(intrinsicFrame.style.height).toBe("270px");
     },
   );
+
+  it("ignores the Layout canvas zoom, which already scales the preview", () => {
+    // A 768px zone on a canvas shown at 50%: it lays out at 768px and
+    // occupies 384px on screen.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(768);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 384, 216),
+    );
+    stubResizeObserver();
+    render(
+      <WidgetPreviewHost
+        component={component(FULL_CONFIG)}
+        resources={createWidgetResources({ documents: new Map() }, {})}
+        context={context(new PreviewClock())}
+        frame={{ width: 768, height: 432 }}
+        label="Zone preview"
+        fit="fill"
+      />,
+    );
+    const region = screen.getByRole("img", { name: "Zone preview" });
+    expect((region.firstElementChild as HTMLElement).style.transform).toBe(
+      "scale(1)",
+    );
+  });
 
   it("updates the element in place when the compiled config changes", async () => {
     const { container, rerender } = render(

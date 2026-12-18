@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api } from "../api/client";
 import type {
   DataSource,
@@ -16,11 +16,23 @@ import type {
   Layout,
   Playlist,
 } from "../api/types";
+import { mockAuthAs } from "../test/capabilities";
 import { ScreenContentChain } from "./ScreenContentChain";
+
+beforeEach(() => {
+  mockAuthAs("owner");
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(any-hover: hover) and (any-pointer: fine)",
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+});
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function source(id: string, name: string, status = "ready"): DataSource {
@@ -157,6 +169,29 @@ describe("ScreenContentChain playlist leg", () => {
       await screen.findByText(/Nothing in this playlist reads a data source/i),
     ).toBeTruthy();
     expect(details).not.toHaveBeenCalled();
+  });
+
+  it("does not claim a playlist reads no source when the role cannot see sources", async () => {
+    // The Server leaves the sources out of the reply for this role, so an
+    // embedded Layout's feed would look like no source at all.
+    mockAuthAs("custom.screen-ops", ["screen.read", "playlist.read"]);
+    mockSources({});
+    vi.spyOn(api, "playlist").mockResolvedValue({
+      id: "playlist-1",
+      name: "Departures",
+      itemCount: 1,
+      items: [],
+      dataSourceIds: [],
+    } as unknown as Playlist);
+
+    chain({ playlistId: "playlist-1", playlistName: "Departures" });
+
+    expect(
+      await screen.findByText(/Your role cannot view data sources/i),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/Nothing in this playlist reads a data source/i),
+    ).toBeNull();
   });
 
   it("still resolves a Layout assignment through its stored dependencies", async () => {

@@ -51,6 +51,9 @@ var dataSourceAdapterRegistry = map[string]dataSourceAdapterFactory{
 		definition, _ := service.definitions.DataSource(provider)
 		return definitionConfigNormalizer{service: service, schema: definition.ConfigurationSchema, outputSchema: definition.OutputSchema}
 	},
+	contentdefs.FeedAdapterID: func(service *Service, provider string) configNormalizer {
+		return contributedSourceProvider{service: service, provider: provider}
+	},
 	"form_records": func(service *Service, provider string) configNormalizer {
 		return contributedSourceProvider{service: service, provider: provider}
 	},
@@ -95,6 +98,8 @@ var adapterOutputKinds = map[string]string{
 	"manual_object":  "object",
 	"manual_records": "records",
 	"http_records":   "records",
+
+	contentdefs.FeedAdapterID: "records",
 }
 
 func ValidateContentAdapters(catalog *contentdefs.Catalog) error {
@@ -139,6 +144,22 @@ type manualRefreshSeed struct {
 	// NextRefresh is when the Server must re-project because the visible set changes on
 	// its own, or nil when only an edit can change it.
 	NextRefresh *time.Time
+}
+
+// ManagedManualPayload projects the configuration a package wrote for a
+// system-managed manual Data Source into the typed payload the Player reads.
+// ok is false for any other provider, which keeps the payload its writer
+// supplied. A package never writes the Player-facing shape itself.
+func (s *Service) ManagedManualPayload(provider string, configuration json.RawMessage) (payload string, ok bool, err error) {
+	var decoded any
+	if err := json.Unmarshal(configuration, &decoded); err != nil {
+		return "", false, err
+	}
+	seed, ok, err := s.manualRefreshPayload(provider, decoded)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return string(seed.Payload), true, nil
 }
 
 // manualRefreshPayload builds the cached payload for a Studio-maintained Data Source from
@@ -541,6 +562,17 @@ func (s *Service) PreviewDataSourceByID(ctx context.Context, id uuid.UUID, previ
 			return payload, nil
 		}
 	}
+	if s.projectsTypedPayload(raw.Provider) {
+		projected, projectErr := s.PlayerTypedDataSourceConfiguration(ctx, raw.ID, raw.Provider, raw.Configuration)
+		if projectErr != nil {
+			return nil, projectErr
+		}
+		var payload TypedDatasetPayload
+		if err := json.Unmarshal(projected, &payload); err != nil {
+			return nil, err
+		}
+		return payload, nil
+	}
 	return s.StructuredPreview(ctx, raw.Provider, raw.Configuration, previewDate)
 }
 
@@ -620,39 +652,45 @@ func (s *Service) ListDataSources(ctx context.Context, o DataSourceListOptions) 
 	}
 	rows.Close()
 
-	if len(items) > 0 {
-		ids := make([]uuid.UUID, 0, len(items))
-		for _, item := range items {
-			ids = append(ids, item.ID)
+	if err := s.attachRefreshSummaries(ctx, items, itemIndexes); err != nil {
+		return DataSourceListResult{}, err
+	}
+	return DataSourceListResult{Items: items, Total: total, Page: o.Page, PageSize: o.PageSize}, nil
+}
+
+// attachRefreshSummaries sets each listed source's status and cached record
+// count from its refresh state.
+func (s *Service) attachRefreshSummaries(ctx context.Context, items []DataSourceListItem, itemIndexes map[uuid.UUID]int) error {
+	if len(items) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	refreshRows, err := s.db.Query(ctx, `SELECT data_source_id,last_success_at,using_cached_data,error_code,available_event_count,available_item_count FROM data_source_refresh_states WHERE data_source_id=ANY($1)`, ids)
+	if err != nil {
+		return err
+	}
+	defer refreshRows.Close()
+	for refreshRows.Next() {
+		var diagnostics DataSourceDiagnostics
+		if err := refreshRows.Scan(
+			&diagnostics.DataSourceID,
+			&diagnostics.LastSuccessfulAt,
+			&diagnostics.UsingCachedData,
+			&diagnostics.ErrorCode,
+			&diagnostics.AvailableEventCount,
+			&diagnostics.AvailableItemCount,
+		); err != nil {
+			return err
 		}
-		refreshRows, err := s.db.Query(ctx, `SELECT data_source_id,last_success_at,using_cached_data,error_code,available_event_count,available_item_count FROM data_source_refresh_states WHERE data_source_id=ANY($1)`, ids)
-		if err != nil {
-			return DataSourceListResult{}, err
-		}
-		defer refreshRows.Close()
-		for refreshRows.Next() {
-			var diagnostics DataSourceDiagnostics
-			if err := refreshRows.Scan(
-				&diagnostics.DataSourceID,
-				&diagnostics.LastSuccessfulAt,
-				&diagnostics.UsingCachedData,
-				&diagnostics.ErrorCode,
-				&diagnostics.AvailableEventCount,
-				&diagnostics.AvailableItemCount,
-			); err != nil {
-				return DataSourceListResult{}, err
-			}
-			if index, ok := itemIndexes[diagnostics.DataSourceID]; ok {
-				items[index].Status = dataSourceStatus(diagnostics)
-				items[index].CachedRecords = diagnostics.AvailableEventCount + diagnostics.AvailableItemCount
-			}
-		}
-		if err := refreshRows.Err(); err != nil {
-			return DataSourceListResult{}, err
+		if index, ok := itemIndexes[diagnostics.DataSourceID]; ok {
+			items[index].Status = dataSourceStatus(diagnostics)
+			items[index].CachedRecords = diagnostics.AvailableEventCount + diagnostics.AvailableItemCount
 		}
 	}
-
-	return DataSourceListResult{Items: items, Total: total, Page: o.Page, PageSize: o.PageSize}, nil
+	return refreshRows.Err()
 }
 
 // GetDataSourceDetail assembles the full Data Source detail view.
@@ -813,8 +851,8 @@ func (s *Service) availableDataSourceFields(provider string, raw json.RawMessage
 	}
 	var config StructuredSourceConfig
 	_ = json.Unmarshal(raw, &config)
-	// Feed records share one normalized contract (docs/widgets-v2-authoring-and-first-wave.md
-	// §5.8): each fixed feed field declares its semantic role so News, Ticker,
+	// Feed records share one normalized semantic-role contract
+	// (docs/widget-authoring.md): each fixed feed field declares its role so News, Ticker,
 	// and other feed-driven Widgets map by role instead of by column name.
 	feedRoles := map[string]string{}
 	if provider == "rss" || provider == "atom" || provider == "feed" {
@@ -910,6 +948,13 @@ func (s *Service) dataSourceBindingUsage(ctx context.Context, id uuid.UUID) ([]D
 
 // DeleteDataSource removes a Data Source, refusing when a Widget or Layout binding uses it.
 func (s *Service) DeleteDataSource(ctx context.Context, id, user uuid.UUID) error {
+	// A plugin feed's Data Source lives as long as its dataset: the plugin
+	// publishes into it, and it goes with its instance or the plugin.
+	if existing, err := s.rawDataSource(ctx, id); err == nil {
+		if feed, ok := s.pluginFeed(existing.Provider); ok {
+			return &ConfigurationError{Err: errors.New(feed.ExternalMessage("delete"))}
+		}
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err

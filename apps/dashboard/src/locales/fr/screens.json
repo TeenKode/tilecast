@@ -1,8 +1,55 @@
 {
+  "phoneSetup": {
+    "title": "Configurer avec votre téléphone",
+    "body": "Envoyez cette adresse Studio à l’écran. Vous devrez encore approuver l’écran après sa connexion.",
+    "send": "Envoyer l’adresse",
+    "sent": "Adresse envoyée. Attendez le code d’association à six caractères sur l’écran, puis saisissez-le ci-dessous ou scannez le nouveau code QR.",
+    "notArrived": "Si l’écran affiche plutôt un nouveau code de configuration à huit caractères, l’adresse ne lui est pas parvenue. Scannez le nouveau code QR ou saisissez ci-dessous le code d’association à six caractères de l’écran.",
+    "expired": "Ce code a déjà été utilisé ou a expiré. Si l’écran affiche un code d’association, continuez ci-dessous. Sinon, scannez le code QR de configuration actuel.",
+    "failed": "Impossible de confirmer l’envoi. Vérifiez l’écran avant de réessayer ou saisissez l’adresse sur l’écran.",
+    "httpsRequired": "La configuration par téléphone nécessite HTTPS. Saisissez plutôt l’adresse sur l’écran.",
+    "connectStep": "1 · Connecter",
+    "approveStep": "2 · Approuver",
+    "continueTitle": "Regardez votre écran",
+    "serverAddress": "Adresse du serveur",
+    "checking": "Vérification du serveur…",
+    "identityError": "Impossible de vérifier le serveur. Vérifiez votre connexion et réessayez.",
+    "pairingDisabled": "L’association des écrans est désactivée. Demandez à un administrateur de l’activer.",
+    "sending": "Envoi de l’adresse…",
+    "retry": "Réessayer",
+    "useCode": "Utiliser le code d’association",
+    "check": "Si l’écran affiche un code d’association à six caractères, saisissez-le ici. Sinon, connectez-le par la détection ou la saisie manuelle de l’adresse.",
+    "invalid": "Ce code QR de configuration est invalide. Scannez le code actuel sur l’écran ou connectez-le manuellement."
+  },
+  "edgeInstall": {
+    "installTitle": "Installer un Player Linux",
+    "migrationTitle": "Passer à Tilecast Edge",
+    "requirements": "Tilecast Edge est recommandé pour les écrans Linux dédiés. Utilisez un ordinateur Debian 13 compatible avec une sortie DRM/KMS. Linux Legacy est retiré. Vérifiez la compatibilité avant la migration ; le mode bureau d’Edge est expérimental et AirPlay pour les groupes d’écrans n’est pas pris en charge.",
+    "reported": "Player signalé : {{player}} · Linux · {{hardware}} · {{architecture}}",
+    "compatibilityUnknown": "La compatibilité du matériel est inconnue. Exécutez la vérification préalable sur cet ordinateur avant la migration.",
+    "confirmArchitecture": "L’architecture de l’ordinateur n’est pas signalée. La disponibilité dépend de cet ordinateur. Exécutez uname -m dessus, puis sélectionnez le résultat pour rechercher une version correspondante en cache.",
+    "selectArchitecture": "Sélectionner l’architecture de l’ordinateur",
+    "unsupportedArchitecture": "Aucune version d’Edge n’est prévue pour l’architecture signalée.",
+    "loading": "Vérification des versions stables en cache…",
+    "error": "Impossible de vérifier les versions d’Edge.",
+    "available": "Versions stables en cache : {{releases}}",
+    "noRelease": "Aucune version stable d’Edge en cache pour cette sélection.",
+    "noReleaseGuide": "Ce serveur n’a pas pu télécharger Edge. Le guide Edge explique comment l’installer.",
+    "releaseLibrary": "Ouvrir la bibliothèque des versions d’Edge",
+    "askAdministrator": "Demandez à un administrateur disposant de l’accès aux versions Player de mettre une version stable d’Edge en cache.",
+    "runInstall": "Exécutez cette commande sur l’ordinateur de l’écran. Le programme détecte son architecture.",
+    "runMigration": "Exécutez cette commande sur l’ordinateur de l’écran ou via SSH. La migration conserve l’association de l’écran, ses affectations et son historique.",
+    "inspectHttp": "Ce serveur HTTP local peut fournir des versions signées, mais HTTP ne permet pas d’authentifier le script d’installation. N’exécutez pas un script téléchargé par HTTP. Obtenez une copie de confiance via HTTPS ou SSH authentifié, ou utilisez les fichiers signés dans le guide Edge.",
+    "copyCommand": "Copier la commande",
+    "command": "Commande",
+    "settlement": "L’écran peut se reconnecter pendant la vérification. Consultez l’état de la migration sur l’ordinateur pour confirmer son acceptation.",
+    "pairNext": "Une fois Edge démarré, utilisez le code de l’écran de configuration pour terminer l’association ici.",
+    "invalidUrl": "Cette URL de serveur n’est pas prise en charge. Utilisez une origine HTTPS accessible ou une origine HTTP locale prise en charge (IPv4 privée, localhost ou nom d’hôte .local ou .localhost).",
+    "guide": "Ouvrir le guide Edge"
+  },
   "browser": {
     "add": "Ajouter un navigateur Player",
     "createBody": "Connectez un écran de navigateur à ce serveur Tilecast.",
-    "experimentalNote": "Le navigateur Player est expérimental. Il a été testé avec Chromium, pas encore avec Chrome et Edge. Conservez les écrans de production sur un Player natif.",
     "readyTitle": "Navigateur Player prêt à se connecter",
     "readyBody": "Ouvrez ce lien sur l'écran :",
     "open": "Joueur ouvert",
@@ -29,8 +76,6 @@
     "recoveryDisabled": "La récupération gérée est désactivée.",
     "lastRecovered": "Dernière récupération : {{time}}",
     "recoveryFailed": "Impossible de charger ou de mettre à jour la récupération gérée. Vérifiez votre connexion et réessayez.",
-    "monitorTitle": "Surveillance du navigateur Player",
-    "captureUnsupported": "Regarder en direct et les captures d'écran ne sont pas disponibles dans le navigateur Player. L'état de lecture et l'activité restent disponibles.",
     "serverUpdates": "Géré par serveur",
     "diagnostics": {
       "title": "Navigateur Player",
@@ -165,27 +210,39 @@
           "body": "Il s'agit de la configuration recommandée pour un affichage sans surveillance."
         },
         "watchLive": {
-          "title": "Regarder en direct n'est pas disponible",
-          "body": "Un navigateur ne peut pas capturer son propre affichage. L'état de lecture et l'activité restent disponibles."
+          "title": "Regarder en direct et les aperçus nécessitent la capture",
+          "body": "Connectez Tilecast Browser Companion sur l'ordinateur du lecteur. Si la capture s'arrête, ouvrez Companion dans l'onglet du lecteur pour réessayer. Tant que la capture est activée, l'écran apparaît en ligne et Regarder en direct est disponible."
         }
       }
     },
     "commands": {
       "title": "Commandes Player",
-      "body": "Un navigateur Player exécute ces commandes. Les commandes pour d'autres types de Player, telles que le redémarrage, le contrôle de l'affichage ou la suppression du cache, ne s'appliquent pas.",
+      "body": "Browser Player exécute ces commandes. Les commandes qui nécessitent l’appareil ou l’écran, comme le redémarrage de l’appareil, le contrôle de l’écran ou l’effacement des données de sites web, ne s’appliquent pas.",
       "labels": {
         "sync_now": "Synchronisez maintenant",
+        "resynchronize_player": "Resynchroniser",
         "reload_playback": "Recharger la lecture",
+        "disable_playback": "Désactiver la lecture",
+        "enable_playback": "Activer la lecture",
         "identify_screen": "Écran d'identification",
         "retry_current_item": "Réessayer l'élément actuel",
-        "skip_current_item": "Passer l'élément actuel"
+        "skip_current_item": "Passer l'élément actuel",
+        "clear_media_cache": "Vider le cache multimédia",
+        "run_player_self_test": "Lancer l’autotest",
+        "restart_player_process": "Redémarrer le lecteur"
       },
       "details": {
         "sync_now": "Actualise le manifeste, la configuration et le contenu sélectionné par le serveur.",
+        "resynchronize_player": "Actualise le manifeste, la configuration et le contenu sélectionné par le serveur, comme Synchronisez maintenant.",
         "reload_playback": "Redémarre le contenu actuel.",
+        "disable_playback": "Affiche l'écran désactivé à la place du contenu programmé jusqu'à ce que la lecture soit réactivée, même après un rechargement.",
+        "enable_playback": "Lit de nouveau le contenu sélectionné.",
         "identify_screen": "Affiche le nom de l'écran sur l'écran pendant 30 secondes.",
         "retry_current_item": "Redémarre l'élément à l'écran.",
-        "skip_current_item": "Passe à l'élément suivant."
+        "skip_current_item": "Passe à l'élément suivant.",
+        "clear_media_cache": "Supprime les médias en cache dont le contenu actuel et sa programmation préparée n’ont pas besoin.",
+        "run_player_self_test": "Vérifie le stockage, le cache multimédia, l’affichage, la connexion au serveur et la configuration.",
+        "restart_player_process": "Recharge la page du lecteur."
       }
     }
   },
@@ -209,17 +266,17 @@
     "selection": "Sélection et alternatives",
     "precedence": "Priorité {{priority}} · Spécificité cible {{specificity}}",
     "synchronization": "Synchronisation signalée",
-    "synchronizationLimit": "La synchronisation du manifeste ne prouve pas que le contenu est prêt ou que sa lecture a réussi.",
+    "synchronizationLimit": "Vérifiez séparément l’état du téléchargement et de la lecture.",
     "capabilities": "Prise en charge de la présentation Widget signalée",
-    "capabilityLimit": "La prise en charge signalée n'établit pas la disponibilité du support, le comportement du décodeur, l'accès au réseau ou le rendu réel.",
-    "boundaryLimit": "La prochaine réévaluation peut laisser le contenu sélectionné inchangé. Les prédictions futures utilisent la configuration actuelle et le dernier état Player signalé.",
-    "observationLimit": "Il s’agit d’une sélection attendue, et non d’une preuve de ce qui apparaît à l’écran.",
+    "capabilityLimit": "Vérifiez séparément la disponibilité des médias, l’accès réseau et la lecture.",
+    "boundaryLimit": "Le contenu peut rester identique lors de la prochaine vérification du planning. Les prévisions utilisent les réglages actuels et le dernier rapport du lecteur.",
+    "observationLimit": "Pour consulter l’historique de lecture :",
     "viewActivity": "Afficher l'activité confirmée par Player",
     "recordedPresentation": "Présentation enregistrée",
     "recordedRevision": "{{type}} · Révision {{revision}}",
     "recordedInterval": "Fenêtre enregistrée",
     "openWindow": "Ouvrir la fenêtre enregistrée",
-    "historyGap": "Aucune attente enregistrée ne couvre cet instant. Les missions actuelles ne peuvent combler cette lacune historique.",
+    "historyGap": "Aucune prévision de lecture n’a été enregistrée pour cette heure.",
     "presentationId": "ID de présentation",
     "revision": "Révision",
     "recordedSource": "Source enregistrée",
@@ -290,14 +347,17 @@
       "player_capabilities_not_reported": "Le Player n'a pas signalé de profil de capacité de présentation.",
       "no_widget_presentation_requirements": "Cette sélection n'a aucune exigence de présentation Widget.",
       "manifest_v13_capabilities_not_reported": "Ce contenu nécessite la prise en charge du manifeste v13, mais le Player n'a pas signalé de fonctionnalités.",
-      "widget_requirements_unsupported": "Au moins une exigence Widget ne peut pas utiliser le profil signalé par ce Player."
+      "data_expiry_unsupported": "Ce contenu utilise des données qui expirent. Mettez à jour le Player vers une version capable de supprimer les données expirées hors ligne.",
+      "widget_requirements_unsupported": "Au moins une exigence Widget ne peut pas utiliser le profil signalé par ce Player.",
+      "layout_playlist_widgets_unsupported": "Ce contenu affiche des Widgets dans une zone de playlist d'un Layout. Mettez à jour le Player vers une version qui prend en charge les Widgets dans les zones de playlist."
     },
     "widgetReasons": {
       "player_capabilities_not_reported": "Le Player n'a pas signalé ses capacités de présentation.",
       "component_capabilities_not_reported": "Ce Widget composé uniquement de composants nécessite un profil Player signalé.",
       "no_presentation_requirements": "Ce Widget n'a aucune exigence de présentation.",
       "presentation_requirements_unsupported": "Les exigences du moteur de rendu sélectionné ne sont pas prises en charge par le profil signalé.",
-      "reported_requirements_supported": "Le profil signalé prend en charge le moteur de rendu sélectionné par Widget."
+      "reported_requirements_supported": "Le profil signalé prend en charge le moteur de rendu sélectionné par Widget.",
+      "layout_playlist_widgets_unsupported": "Ce Widget se trouve dans une zone de playlist d'un Layout, et ce Player ne peut pas y afficher de Widgets."
     }
   },
   "playback": {
@@ -467,6 +527,7 @@
       "gatewayUpdated": "Passerelle AirPlay mise à jour.",
       "playlistsGroup": "Listes de lecture",
       "layoutsGroup": "Mises en page",
+      "packagePlaylistsGroup": "Depuis les paquets d'extension",
       "fallbackSearch": "Rechercher des listes de lecture et des mises en page…",
       "fallbackNoMatch": "Aucune présentation correspondante",
       "fallbackHint": "Choisissez « Aucune présentation de secours » pour supprimer l'affectation.",
@@ -612,10 +673,11 @@
     "syncing": "Synchronisation"
   },
   "platform": {
+    "other": "Autres Players",
     "browser": "Navigateur Player",
     "linux": "Linux",
     "edge": "Bord Tilecast",
-    "legacyLinux": "Linux Player (hérité)",
+    "legacyLinux": "Linux Player (hérité · retiré)",
     "windows": "Windows Player",
     "fireTv": "Télévision sur le feu",
     "googleTv": "Google TV",
@@ -847,7 +909,7 @@
     "wrongServer": "Ce code QR appartient à un autre serveur Tilecast."
   },
   "success": {
-    "title": "« {{name}} » couplé",
+    "title": "« {{name}} » approuvé",
     "body": "Le joueur peut désormais se connecter à Tilecast.",
     "openScreen": "Ouvrir l'écran",
     "done": "Terminé"
@@ -981,14 +1043,14 @@
     "classEmergencyHint": "Pour les alertes de sécurité urgentes. Cette reprise est prioritaire sur les reprises courantes. Pour y mettre fin plus tôt, indiquez un motif.",
     "strongerActiveTitle_one": "{{count}} reprise prioritaire est active",
     "strongerActiveTitle_other": "{{count}} reprises prioritaires sont actives",
+    "strongerActiveTitle_many": "{{count}} reprises prioritaires sont actives",
     "strongerActiveBody": "Sur les écrans concernés, cette reprise attend et démarre à la fin de la reprise prioritaire.",
-    "startedSuspended_one": "Reprise lancée. Elle attend sur {{count}} écran la fin d’une reprise prioritaire.",
-    "startedSuspended_other": "Reprise lancée. Elle attend sur {{count}} écrans la fin d’une reprise prioritaire.",
     "confirmBodyEmergency": "Cette reprise d’urgence est prioritaire sur les reprises courantes des écrans et groupes sélectionnés. Pour y mettre fin avant son expiration, arrêtez-la et indiquez un motif.",
     "endBodyEmergency": "Cette reprise est une urgence. La diffusion programmée ou de secours reprendra. Le registre des annulations exige un motif.",
     "reasonLabelRequired": "Motif d’annulation (obligatoire)",
     "endError": "Impossible de mettre fin à la reprise",
-    "strongerActiveTitle_many": "{{count}} reprises prioritaires sont actives",
+    "startedSuspended_one": "Reprise lancée. Elle attend sur {{count}} écran la fin d’une reprise prioritaire.",
+    "startedSuspended_other": "Reprise lancée. Elle attend sur {{count}} écrans la fin d’une reprise prioritaire.",
     "startedSuspended_many": "Reprise lancée. Elle attend sur {{count}} écrans la fin d’une reprise prioritaire."
   },
   "detail": {
@@ -1188,14 +1250,14 @@
     "retryRecovery": "Réessayez la récupération",
     "exitSafe": "Quitter le mode sans échec",
     "autostartTitle": "Démarrage automatique Linux",
-    "autostartBody": "Installe le propre service utilisateur systemd du lecteur afin qu'il démarre avec la session graphique et redémarre après toute sortie. La configuration est sécurisée pendant que le lecteur est en cours d'exécution : Tilecast capture l'affichage, le répertoire de données et l'adresse du serveur de cette AppImage, écrit et active le service et ne démarre pas de processus en double. Le processus manuel actuel continue de s'exécuter jusqu'au prochain redémarrage contrôlé, redémarrage de session ou redémarrage, lorsque systemd en prend possession. Un fichier de service que vous avez écrit vous-même n'est jamais écrasé. Une session graphique qui démarre au démarrage (connexion automatique ou compositeur de kiosque) reste la configuration du système d'exploitation.",
+    "autostartBody": "Crée un service utilisateur systemd qui lance le lecteur à l’ouverture de la session graphique et le relance après son arrêt. Le lecteur actuel fonctionne jusqu’au prochain redémarrage ; les services personnalisés restent inchangés. Configurez la connexion automatique ou une session kiosque sous Linux pour lancer la lecture au démarrage.",
     "setupAutostart": "Configurer le démarrage automatique",
     "removeAutostartTitle": "Supprimer le démarrage automatique du lecteur ?",
     "removeAutostartBody": "Cet écran continuera à jouer maintenant, mais ne reviendra pas de lui-même après un redémarrage ou une mise à jour du lecteur.",
     "removeAutostartAction": "Supprimer le démarrage automatique",
     "removeAutostart": "Supprimer le démarrage automatique",
     "displayTitle": "Contrôle de l'affichage",
-    "displayBody": "La connectivité Player et la puissance d’affichage sont des états distincts. Les commandes apparaissent uniquement pour les capacités signalées par ce joueur ; Les commandes du fournisseur ont un délai d'attente limité et peuvent signaler l'envoi sans état du panneau confirmé.",
+    "displayBody": "Les commandes dépendent des capacités signalées par le lecteur. Après l’envoi d’une commande, vérifiez l’état d’alimentation de l’écran.",
     "powerOn": "Affichage de mise sous tension",
     "powerOff": "Affichage hors tension",
     "inputTitle": "Définir l'entrée d'affichage",
@@ -1241,7 +1303,7 @@
     "disableBody": "Le lecteur restera couplé et connecté, mais la lecture programmée ordinaire s'arrêtera.",
     "disableAction": "Désactiver la lecture",
     "enablePlayback": "Activer la lecture",
-    "commandQueued": "Commande en file d'attente ; cela ne veut pas dire qu’il est terminé.",
+    "commandQueued": "Commande mise en file d’attente.",
     "unknownCommand": "Commande inconnue",
     "noResult": "Aucun résultat pour l'instant",
     "recentOps": "Opérations récentes",
@@ -1531,6 +1593,10 @@
     "queued_many": "Commandes {{count}} mises en file d'attente{{failed}}."
   },
   "livePreview": {
+    "startupFailure": {
+      "drm_display_unavailable": "Edge n’a pas pu ouvrir le périphérique graphique. Sur un lecteur dédié, vérifiez si un gestionnaire d’affichage du bureau est en cours d’exécution.",
+      "renderer_startup_failed": "Consultez les journaux du service de rendu sur le lecteur."
+    },
     "title": "Aperçu en direct",
     "onDemand": "Sur demande",
     "watchLive": "Regarder en direct",
@@ -1586,14 +1652,16 @@
     },
     "unavailable": {
       "protected": "L'aperçu est mis en pause lorsqu'un écran de lecteur protégé est ouvert.",
-      "notYet": "Un aperçu n'est pas encore disponible sur ce lecteur."
+      "notYet": "Un aperçu n'est pas encore disponible sur ce lecteur.",
+      "captureOff": "La capture est désactivée sur ce Browser Player."
     },
     "age": {
       "seconds": "Il y a {{value}}",
       "minutes": "Il y a {{value}}m",
       "hours": "Il y a {{value}}h",
       "days": "Il y a {{value}}d"
-    }
+    },
+    "captureOff": "Ouvrez Tilecast Browser Companion sur l'ordinateur du lecteur, avec l'onglet du lecteur au premier plan, pour réessayer la capture."
   },
   "snapshots": {
     "label": "Historique des instantanés",
@@ -1639,6 +1707,8 @@
       "unknown": "Inconnu"
     },
     "causes": {
+      "drm_display_unavailable": "Affichage DRM indisponible",
+      "renderer_startup_failed": "Le moteur de rendu n’a pas démarré",
       "screen_disabled": "Écran désactivé",
       "credential_revoked": "Identifiant révoqué",
       "awaiting_player": "Joueur en attente",
@@ -1664,6 +1734,221 @@
       "starting": "Démarrage",
       "incompatible": "Incompatible",
       "waiting_for_progress": "En attendant des progrès"
+    }
+  },
+  "setup": {
+    "title": "Ajouter un écran",
+    "chooseTitle": "Choisissez votre appareil de lecture",
+    "chooseDescription": "Quel appareil sera connecté à votre écran ?",
+    "stage": "Étape {{step}} sur {{total}}",
+    "deviceStep": "Choisir l’appareil",
+    "installStep": "Installer et connecter",
+    "devices": {
+      "edge": {
+        "name": "Tilecast Edge",
+        "description": "Tilecast Edge pour les ordinateurs d’affichage dédiés."
+      },
+      "android": {
+        "name": "Android TV / Fire TV",
+        "description": "Appareils Android TV, Google TV et Fire TV."
+      },
+      "windows": {
+        "name": "Windows",
+        "description": "PC et mini-PC sous Windows 10 ou 11."
+      },
+      "browser": {
+        "name": "Navigateur web",
+        "description": "Créez un lien de lancement privé. Aucune installation du lecteur."
+      }
+    },
+    "install": {
+      "edge": {
+        "title": "Configurer Tilecast Edge",
+        "description": "Utilisez Edge sur un écran Linux dédié compatible.",
+        "instructions": "Sur l’ordinateur Linux, suivez le guide pour vérifier la version signée et exécuter l’installateur avec les droits administrateur. Edge démarre au démarrage."
+      },
+      "android": {
+        "title": "Configurer Android TV ou Fire TV",
+        "description": "Installez l’APK signé Tilecast Player sur votre téléviseur.",
+        "instructions": "Transférez l’APK sur le téléviseur, ouvrez-le avec votre installateur habituel puis lancez Tilecast Player. Consultez le guide si Android demande une autorisation."
+      },
+      "windows": {
+        "title": "Configurer Tilecast Player sous Windows",
+        "description": "Choisissez le package MSIX signé pour votre PC.",
+        "instructions": "Vérifiez que WebView2 est installé et que l’éditeur est approuvé. Ouvrez le MSIX avec le programme d’installation d’application, installez-le puis lancez Tilecast Player depuis Démarrer."
+      }
+    },
+    "download": "Télécharger le lecteur",
+    "architecture": "Architecture de l’appareil",
+    "loadingDownloads": "Recherche des téléchargements…",
+    "loadError": "Impossible de charger les téléchargements et l’adresse du serveur.",
+    "noCachedRelease": "Aucun package stable vérifié n’est en cache pour cet appareil.",
+    "noCachedReleaseGuide": "Ce serveur n’a pas pu télécharger le lecteur. Le guide d’installation renvoie au téléchargement publié.",
+    "preparing": "Préparation du lecteur…",
+    "preparingProgress": "{{done}} sur {{total}}",
+    "prepareFailed": "Le téléchargement n’a pas abouti. Vérifiez que ce serveur accède à Internet, puis réessayez.",
+    "stableRelease": "Stable · {{version}}",
+    "verifiedCached": "Vérifié et disponible sur ce serveur",
+    "downloadRelease": "Télécharger",
+    "downloadInBrowser": "Pour télécharger ce package, ouvrez Studio dans un navigateur web et connectez-vous à ce serveur.",
+    "installationGuide": "Guide d’installation",
+    "installPlayer": "Installer sur l’appareil",
+    "connect": "Se connecter à ce serveur",
+    "connectDescription": "Si Tilecast Player ne trouve pas ce serveur, saisissez l’adresse ci-dessous.",
+    "copyServer": "Copier l’adresse du serveur",
+    "migrateGuide": "Migrer un lecteur existant",
+    "edgeRequirement": "Pour un ordinateur dédié à l’affichage : Debian 13 avec une sortie vidéo. Edge occupe tout l’écran.",
+    "haveCode": "J’ai un code d’association",
+    "continue": "Continuer",
+    "back": "Retour",
+    "copy": "Copier",
+    "copied": "Copié dans le presse-papiers",
+    "copyFailed": "Impossible de copier. Sélectionnez et copiez le texte manuellement.",
+    "manageDownloads": "Gérer les téléchargements",
+    "connectNoAddress": "Ouvrez Tilecast Player et recherchez votre serveur, ou réessayez de charger son adresse.",
+    "recommended": "Recommandé"
+  },
+  "commandCatalog": {
+    "groups": {
+      "playback": "Lecture",
+      "display": "Écran",
+      "recovery": "Récupération",
+      "player": "Lecteur",
+      "maintenance": "Maintenance",
+      "presentation": "Présentation",
+      "updates": "Mises à jour"
+    },
+    "commands": {
+      "identify_screen": {
+        "title": "Écran d'identification",
+        "description": "Affiche brièvement le nom et l'emplacement de l'écran.",
+        "parameters": {
+          "durationSeconds": "Durée"
+        }
+      },
+      "sync_now": {
+        "title": "Synchronisez maintenant",
+        "description": "Demande au lecteur de relire sa configuration et son contenu."
+      },
+      "reload_playback": {
+        "title": "Recharger la lecture",
+        "description": "Relance le contenu actuel depuis le début."
+      },
+      "retry_current_item": {
+        "title": "Réessayer l'élément",
+        "description": "Recharge l'élément en cours de lecture."
+      },
+      "skip_current_item": {
+        "title": "Passer l'élément",
+        "description": "Passe à l'élément suivant."
+      },
+      "disable_playback": {
+        "title": "Désactiver la lecture",
+        "confirmTitle": "Désactiver la lecture ordinaire ?",
+        "confirmBody": "Le lecteur restera couplé et connecté, mais la lecture programmée ordinaire s'arrêtera."
+      },
+      "enable_playback": {
+        "title": "Activer la lecture"
+      },
+      "display_power_on": {
+        "title": "Affichage de mise sous tension"
+      },
+      "display_power_off": {
+        "title": "Affichage hors tension",
+        "confirmTitle": "Éteindre l'écran ?",
+        "confirmBody": "L'écran reste éteint jusqu'à ce qu'il soit rallumé."
+      },
+      "display_set_input": {
+        "title": "Définir l'entrée d'affichage",
+        "description": "Saisissez l'adresse physique CEC indiquée par l'écran, par exemple 1.0.0.0.",
+        "parameters": {
+          "input": "Adresse physique de la CEC"
+        }
+      },
+      "display_set_volume": {
+        "title": "Régler le volume de l'affichage",
+        "parameters": {
+          "volume": "Volume"
+        }
+      },
+      "display_mute": {
+        "title": "Affichage muet"
+      },
+      "display_unmute": {
+        "title": "Activer l'affichage"
+      },
+      "display_set_brightness": {
+        "title": "Définir la luminosité de l'écran",
+        "parameters": {
+          "brightness": "Luminosité"
+        }
+      },
+      "display_probe": {
+        "title": "Capacités d'affichage de la sonde",
+        "description": "Demande au lecteur de vérifier les commandes prises en charge par l'écran."
+      },
+      "power_assist_sleep": {
+        "title": "Tester le sommeil",
+        "confirmTitle": "Tester la mise en veille maintenant ?",
+        "confirmBody": "Le lecteur demande à l'écran de se mettre en veille. Utilisez le test de réveil pour le rallumer."
+      },
+      "power_assist_wake": {
+        "title": "Test de sillage"
+      },
+      "recreate_renderer": {
+        "title": "Recréer le moteur de rendu",
+        "description": "Remplace le moteur de rendu qui affiche le contenu."
+      },
+      "recreate_playback_session": {
+        "title": "Recréer une session",
+        "description": "Démarre une nouvelle session de lecture avec le contenu actuel."
+      },
+      "restart_activity": {
+        "title": "Redémarrer l'activité",
+        "description": "Redémarre l'écran du lecteur sans redémarrer son processus."
+      },
+      "restart_player_process": {
+        "title": "Redémarrer le lecteur",
+        "confirmTitle": "Redémarrer le lecteur ?",
+        "confirmBody": "L'écran devient vide un court instant pendant le redémarrage du lecteur."
+      },
+      "resynchronize_player": {
+        "title": "Resynchroniser",
+        "description": "Réaligne le lecteur sur son groupe de synchronisation."
+      },
+      "retry_player_recovery": {
+        "title": "Réessayez la récupération"
+      },
+      "exit_safe_mode": {
+        "title": "Quitter le mode sans échec",
+        "confirmTitle": "Quitter le mode sans échec ?",
+        "confirmBody": "Le lecteur reprend la lecture normale. Si le problème persiste, il peut revenir en mode sans échec."
+      },
+      "run_player_self_test": {
+        "title": "Exécuter un autotest",
+        "description": "Vérifie le stockage, le rendu et la connexion, puis indique le résultat."
+      },
+      "install_autostart": {
+        "title": "Configurer le démarrage automatique"
+      },
+      "remove_autostart": {
+        "title": "Supprimer le démarrage automatique",
+        "confirmTitle": "Supprimer le démarrage automatique du lecteur ?",
+        "confirmBody": "Cet écran continuera à jouer maintenant, mais ne reviendra pas de lui-même après un redémarrage ou une mise à jour du lecteur."
+      },
+      "test_airplay_support": {
+        "title": "Tester la prise en charge d'AirPlay"
+      },
+      "clear_media_cache": {
+        "title": "Vider le cache multimédia",
+        "confirmTitle": "Effacer les médias non protégés ?",
+        "confirmBody": "Tilecast supprimera les médias mis en cache que la lecture active ou en attente ne protège pas."
+      },
+      "clear_website_data": {
+        "title": "Effacer les données du site Web",
+        "confirmTitle": "Effacer les données du site Web ?",
+        "confirmBody": "Cela efface les cookies, le cache, le stockage DOM et l'état WebView pour ce lecteur."
+      }
     }
   }
 }

@@ -1,15 +1,45 @@
 import SwiftUI
 import TilecastCore
 
-/// Native navigation around the one Studio page, drawn entirely from the
-/// catalog Studio sent. No view here knows a Tilecast destination: a Studio
-/// release that adds one changes this navigation with no app release.
+/// Native navigation around the one Studio page, drawn from the navigation
+/// catalog: Studio's live catalog, else the Server's. No view here knows a
+/// Tilecast destination. `NativeDestinations` names the few the app shows
+/// natively; every other destination, including one a newer Server or a
+/// plugin adds, shows Studio.
 struct NativeNavigationShell: View {
     let page: StudioPage
     let actions: ServerActions
+    @Environment(StudioHost.self) private var host
+    /// The operational reads of this connection. The shell is rebuilt for
+    /// each page, so the store never outlives its installation or sign-in.
+    @State private var store: OperationsStore?
+    @State private var paths: [String: [NativeRoute]] = [:]
 
     var body: some View {
-        NativeTabNavigation(page: page, actions: actions)
+        NativeTabNavigation(page: page, actions: actions, store: store, paths: $paths)
+            .onAppear {
+                if store == nil { store = OperationsStore(host: host) }
+            }
+            .onChange(of: page.signInRequired) { _, required in
+                if required {
+                    store?.purge()
+                    paths.removeAll()
+                }
+            }
+            .onChange(of: page.bridge.navigation.serverNavigation == nil) { _, withdrawn in
+                // Sign-out, a lost credential, or a changed installation.
+                if withdrawn {
+                    store?.purge()
+                    paths.removeAll()
+                }
+            }
+            .onChange(of: page.bridge.navigation.nativeDestinationIDs) { old, new in
+                let removed = old.subtracting(new)
+                if !removed.isEmpty {
+                    store?.purge()
+                    for id in removed { paths.removeValue(forKey: id) }
+                }
+            }
     }
 }
 
@@ -25,6 +55,8 @@ extension NavigationCatalog.Destination {
 struct NativeTabNavigation: View {
     let page: StudioPage
     let actions: ServerActions
+    let store: OperationsStore?
+    @Binding var paths: [String: [NativeRoute]]
     @Environment(StudioHost.self) private var host
     @Environment(StudioSlot.self) private var slot
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -33,13 +65,6 @@ struct NativeTabNavigation: View {
     private var usesCompactMore: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
             || horizontalSizeClass == .compact
-    }
-
-    /// Only iPhone places Studio behind the floating tab container. iPad keeps
-    /// the WebView above the shell and inside the system content slot, even
-    /// when a compact iPad window uses the bottom-tab + More structure.
-    private var extendsBelowFloatingTabBar: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone
     }
 
     private var selection: Binding<NavigationTab> {
@@ -70,37 +95,39 @@ struct NativeTabNavigation: View {
                     image: destination.imageName,
                     value: NavigationTab.destination(destination.id)
                 ) {
-                    studio(
-                        in: .destination(destination.id),
-                        adaptive: !usesCompactMore
-                    )
+                    destinationContent(destination.id, adaptive: !usesCompactMore)
                 }
             }
 
             if usesCompactMore {
                 Tab(value: NavigationTab.more) {
-                    // The More list and Studio take turns in one compact tab.
-                    if navigation.compactFrontendTab == .more {
-                        NavigationStack {
-                            StudioSlotView(extendsBelowTabBar: extendsBelowFloatingTabBar)
-                                .studioBackBar(navigation)
-                                .containerBackground(.clear, for: .navigation)
+                    // The More list, a secondary native destination, and Studio
+                    // take turns in one compact tab.
+                    if let id = navigation.nativeSelection, !isPrimary(id), let store {
+                        NativeDestinationRoot(destinationID: id, page: page, store: store, path: pathBinding(for: id)) {
+                            navigation.deselectNative()
                         }
-                        .background {
-                            StudioTabContainerBackground(studioVisible: slot.frame != nil)
+                    } else if navigation.compactFrontendTab == .more {
+                        NavigationStack {
+                            StudioSlotView()
+                                .studioBackBar(navigation)
                         }
                     } else {
                         NavigationStack {
                             MoreView(page: page, actions: actions)
-                        }
-                        .background {
-                            StudioTabContainerBackground(studioVisible: slot.frame != nil)
                         }
                     }
                 } label: {
                     Label("More", image: AppIcon.more)
                 }
             } else {
+                if navigation.adaptiveFrontendTab == .more || navigation.adaptiveSelectedTab == .more {
+                    Tab(value: NavigationTab.more) {
+                        studio(in: .more, adaptive: true)
+                    } label: {
+                        Label("More", image: AppIcon.more)
+                    }
+                }
                 // sidebarOnly keeps secondary destinations out of the compact
                 // top tab bar while making them first-class selections in the
                 // adaptable sidebar. The groups and labels come entirely from
@@ -114,10 +141,7 @@ struct NativeTabNavigation: View {
                                     image: destination.imageName,
                                     value: NavigationTab.destination(destination.id)
                                 ) {
-                                    studio(
-                                        in: .destination(destination.id),
-                                        adaptive: true
-                                    )
+                                    destinationContent(destination.id, adaptive: true)
                                 }
                                 .tabPlacement(.sidebarOnly)
                             }
@@ -132,10 +156,7 @@ struct NativeTabNavigation: View {
                                     image: destination.imageName,
                                     value: NavigationTab.destination(destination.id)
                                 ) {
-                                    studio(
-                                        in: .destination(destination.id),
-                                        adaptive: true
-                                    )
+                                    destinationContent(destination.id, adaptive: true)
                                 }
                                 .tabPlacement(.sidebarOnly)
                             }
@@ -156,6 +177,8 @@ struct NativeTabNavigation: View {
                 Button { page.reload() } label: {
                     Label("Reload", image: AppIcon.reload)
                 }
+                FindOnPageButton()
+                ScreenPreviewButton()
                 SignOutButton(page: page)
             } label: {
                 IconLabel(
@@ -166,7 +189,30 @@ struct NativeTabNavigation: View {
             }
             .accessibilityIdentifier("native.serverMenu")
         }
-        .background(.clear)
+        .background {
+            // iPad tiles its sidebar beside the content, so the Studio slot
+            // never sits under it.
+            if UIDevice.current.userInterfaceIdiom == .pad { TiledSidebarLayout() }
+        }
+    }
+
+    private func isPrimary(_ id: String) -> Bool {
+        navigation.primaryDestinations.contains { $0.id == id }
+    }
+
+    private func pathBinding(for id: String) -> Binding<[NativeRoute]> {
+        Binding(get: { paths[id] ?? [] }, set: { paths[id] = $0 })
+    }
+
+    /// A tab's content: the native view of a destination the app shows
+    /// natively, else Studio.
+    @ViewBuilder
+    private func destinationContent(_ id: String, adaptive: Bool) -> some View {
+        if navigation.isNative(id), let store {
+            NativeDestinationRoot(destinationID: id, page: page, store: store, path: pathBinding(for: id))
+        } else {
+            studio(in: .destination(id), adaptive: adaptive)
+        }
     }
 
     /// Studio appears in exactly one tab at a time. Compact navigation maps
@@ -187,36 +233,16 @@ struct NativeTabNavigation: View {
 
         NavigationStack {
             if frontendTab == tab {
-                StudioSlotView(extendsBelowTabBar: extendsBelowFloatingTabBar)
+                StudioSlotView()
                     .studioBackBar(navigation)
-                    .containerBackground(.clear, for: .navigation)
             } else if selectedTab == tab && selectionPending {
                 Color(uiColor: .systemBackground)
                     .ignoresSafeArea()
                     .toolbar(.hidden, for: .navigationBar)
-                    .containerBackground(.clear, for: .navigation)
             } else {
                 Color.clear
                     .toolbar(.hidden, for: .navigationBar)
-                    .containerBackground(.clear, for: .navigation)
             }
-        }
-        .background {
-            StudioTabContainerBackground(studioVisible: slot.frame != nil)
-        }
-    }
-}
-
-/// The transparent-container hit-testing workaround is only needed for
-/// iPhone's floating bottom tab bar. On iPad the WebView sits above the tab
-/// content slot instead, which leaves the system's adaptable sidebar fully
-/// interactive without depending on private sidebar view hierarchy details.
-private struct StudioTabContainerBackground: View {
-    let studioVisible: Bool
-
-    var body: some View {
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            TransparentTabContainer(studioVisible: studioVisible)
         }
     }
 }
@@ -242,6 +268,7 @@ struct MoreView: View {
                         }
                         .tint(.primary)
                         .accessibilityAddTraits(destination.id == navigation.activeDestinationID ? .isSelected : [])
+                        .accessibilityIdentifier("native.more.\(destination.id)")
                     }
                 } header: {
                     if let title = group.title { Text(verbatim: title).font(.geist(.footnote)) }

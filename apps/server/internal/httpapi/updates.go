@@ -194,11 +194,11 @@ func releaseUploadPartLimit(name, contentType string, maximum int64) (int64, boo
 	case updates.EdgeManifestName:
 		return 16 << 10, mediaType == "application/json" || mediaType == "application/octet-stream"
 	case updates.EdgeManifestName + ".sig":
-		return 4 << 10, mediaType == "application/octet-stream" || mediaType == "text/plain"
+		return updates.MaxReleaseSignatureBytes, mediaType == "application/octet-stream" || mediaType == "text/plain"
 	case updates.WindowsManifestName:
 		return 16 << 10, mediaType == "application/json" || mediaType == "application/octet-stream"
 	case updates.WindowsManifestName + ".sig":
-		return 4 << 10, mediaType == "application/octet-stream" || mediaType == "text/plain"
+		return updates.MaxReleaseSignatureBytes, mediaType == "application/octet-stream" || mediaType == "text/plain"
 	case "tilecast-player.apk":
 		return maximum, mediaType == "application/vnd.android.package-archive" || mediaType == "application/octet-stream"
 	case updates.LinuxArtifactName:
@@ -206,7 +206,7 @@ func releaseUploadPartLimit(name, contentType string, maximum int64) (int64, boo
 	case "tilecast-player-update.json", "tilecast-player-update-linux.json":
 		return 128 << 10, mediaType == "application/json" || mediaType == "application/octet-stream"
 	case "tilecast-player-update.json.sig", "tilecast-player-update-linux.json.sig":
-		return 4 << 10, mediaType == "application/octet-stream" || mediaType == "text/plain"
+		return updates.MaxReleaseSignatureBytes, mediaType == "application/octet-stream" || mediaType == "text/plain"
 	default:
 		return 0, false
 	}
@@ -311,17 +311,28 @@ func (s *server) cachePlayerRelease(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var status string
-	if err := s.db.QueryRow(r.Context(), `UPDATE player_releases SET cache_status='downloading',cache_downloaded_bytes=0,verification_status='verified_manifest',verification_error=NULL,updated_at=now() WHERE id=$1 AND verification_status IN('verified_manifest','failed') AND cache_status<>'downloading' RETURNING cache_status`, id).Scan(&status); err != nil {
+	if !s.startPlayerReleaseCache(r.Context(), id) {
 		writeError(w, 409, "player_release_not_importable", "Release is unavailable or already verified.")
 		return
 	}
+	writeJSON(w, 202, map[string]any{"data": map[string]any{"id": id, "cacheStatus": "downloading"}})
+}
+
+// startPlayerReleaseCache claims a listed release for download and caches it
+// in the background. It returns false when the release is already cached,
+// downloading in a live worker, or unknown. A claim left by a Server that
+// stopped mid-download is taken over, so the download can run again.
+func (s *server) startPlayerReleaseCache(ctx context.Context, id uuid.UUID) bool {
+	var status string
+	if err := s.db.QueryRow(ctx, `UPDATE player_releases SET cache_status='downloading',cache_downloaded_bytes=0,verification_status='verified_manifest',verification_error=NULL,updated_at=now() WHERE id=$1 AND verification_status IN('verified_manifest','failed') AND (cache_status<>'downloading' OR updated_at < now() - make_interval(secs => $2)) RETURNING cache_status`, id, updates.AbandonedCacheAge.Seconds()).Scan(&status); err != nil {
+		return false
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), updates.CacheTimeout)
 		defer cancel()
 		s.cachePlayerReleaseArtifact(ctx, id)
 	}()
-	writeJSON(w, 202, map[string]any{"data": map[string]any{"id": id, "cacheStatus": status}})
+	return true
 }
 
 func (s *server) cachePlayerReleaseArtifact(ctx context.Context, id uuid.UUID) {
@@ -418,7 +429,7 @@ func (s *server) createUpdateDeployment(w http.ResponseWriter, r *http.Request) 
 	if !s.authorizeUpdateTargets(w, r, input.ScreenIDs, input.GroupIDs) {
 		return
 	}
-	release, resolved, err := resolveUpdateSelection(r.Context(), tx, updateSelection{ReleaseID: input.ReleaseID, ScreenIDs: input.ScreenIDs, GroupIDs: input.GroupIDs}, true)
+	release, resolved, err := resolveUpdateSelection(r.Context(), tx, updateSelection{ReleaseID: input.ReleaseID, ScreenIDs: input.ScreenIDs, GroupIDs: input.GroupIDs}, true, s.updates)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, 422, "player_release_not_verified", "Only fully verified cached releases can be deployed.")
 		return
@@ -468,7 +479,17 @@ func (s *server) createUpdateDeployment(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	canarySize := normalizedCanarySize(input.CanarySize, len(targets))
+	// Canaries are chosen only among screens that will install: an
+	// incompatible canary never succeeds, so the rollout would never be
+	// promoted, and an already-current canary would promote it before any
+	// canary installed.
+	installable := 0
+	for _, target := range targets {
+		if installableUpdateState(target.state) {
+			installable++
+		}
+	}
+	canarySize := normalizedCanarySize(input.CanarySize, installable)
 	if input.CanarySize > 0 && canarySize == 0 {
 		rolloutMode = "full"
 		rolloutPhase = "full"
@@ -477,17 +498,20 @@ func (s *server) createUpdateDeployment(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	for index, target := range targets {
-		isCanary := canarySize > 0 && index < canarySize
+	canaries := 0
+	for _, target := range targets {
 		state := target.state
-		if canarySize > 0 && !isCanary && (state == "pending" || state == "offline") {
+		isCanary := installableUpdateState(state) && canaries < canarySize
+		if isCanary {
+			canaries++
+		} else if canarySize > 0 && installableUpdateState(state) {
 			state = "held"
 		}
 		if _, err = tx.Exec(r.Context(), `INSERT INTO screen_update_states(deployment_id,screen_id,previous_version_code,expected_version_code,permission_status,state,completed_at,is_canary,safe_error)VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $6 IN('already_current','incompatible') THEN now() END,$7,$8)`, id, target.ID, target.Current, release.versionCode, target.permission, state, isCanary, target.Reason); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
-		if state == "pending" || state == "offline" {
+		if installableUpdateState(state) {
 			payload, _ := json.Marshal(updateCommandPayload(id, input.ReleaseID, release.family, release.versionCode, release.hash, input.Mode, input.MaintenanceWindowStart))
 			commandID := uuid.New()
 			if _, err = tx.Exec(r.Context(), `INSERT INTO player_commands(id,organization_id,screen_id,type,payload,idempotency_key,created_by,expires_at) SELECT $1,organization_id,id,'install_player_update',$2::jsonb,$1,$3,now()+interval '7 days' FROM screens WHERE id=$4`, commandID, string(payload), user.ID, target.ID); err != nil {
@@ -521,7 +545,7 @@ func familyLabel(family string) string {
 	case updates.FamilyWindows:
 		return "Windows"
 	case updates.FamilyElectronLinux:
-		return "Linux (Electron)"
+		return "Linux Legacy (retired)"
 	case updates.FamilyAndroid:
 		return "Android"
 	default:
@@ -534,6 +558,12 @@ func familyLabel(family string) string {
 // fetches anything.
 func updateCommandPayload(deployment, release uuid.UUID, family string, versionCode int64, hash, mode string, window *time.Time) map[string]any {
 	return map[string]any{"deploymentId": deployment, "releaseId": release, "playerFamily": family, "expectedVersionCode": versionCode, "expectedApkSha256": hash, "expectedArtifactSha256": hash, "installationMode": mode, "maintenanceWindowStart": window}
+}
+
+// installableUpdateState reports whether a newly resolved target will be sent
+// the update, now or once its screen reconnects.
+func installableUpdateState(state string) bool {
+	return state == "pending" || state == "offline"
 }
 
 func normalizedCanarySize(requested, targetCount int) int {
@@ -797,7 +827,7 @@ func (s *server) retryUpdateScreen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	if _, err := tx.Exec(r.Context(), `UPDATE screen_update_states SET state='pending',safe_error=NULL,downloaded_bytes=0,completed_at=NULL,updated_at=now() WHERE deployment_id=$1 AND screen_id=$2`, deployment, screen); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE screen_update_states SET state='pending',safe_error=NULL,downloaded_bytes=0,download_started_at=NULL,downloaded_at=NULL,install_started_at=NULL,reconnect_at=NULL,permission_status=NULL,installer_status=NULL,completed_at=NULL,updated_at=now() WHERE deployment_id=$1 AND screen_id=$2`, deployment, screen); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -828,6 +858,14 @@ func (s *server) playerUpdateMetadata(w http.ResponseWriter, r *http.Request) {
 	if err := s.db.QueryRow(r.Context(), `SELECT pr.platform,pr.player_family,pr.architecture,pr.version_code,pr.version_name,pr.minimum_sdk,pr.apk_size,pr.apk_sha256,pr.signing_certificate_sha256,pr.apk_name,pr.manifest_bytes,pr.manifest_signature,pr.state_schema_version,pr.application_id FROM player_releases pr WHERE pr.id=$1 AND pr.verification_status='verified' AND EXISTS(SELECT 1 FROM screen_update_states st JOIN update_deployments d ON d.id=st.deployment_id WHERE st.screen_id=$2 AND d.release_id=pr.id AND d.status='active' AND st.state NOT IN ('cancelled','incompatible'))`, release, principal.ScreenID).Scan(&platform, &family, &architecture, &code, &name, &sdk, &size, &hash, &cert, &artifactName, &manifestBytes, &signature, &stateSchema, &applicationID); err != nil {
 		writeError(w, 404, "player_update_not_found", "Update is unavailable for this screen.")
 		return
+	}
+	if s.updates != nil && s.updates.RequiresPostQuantum(code) {
+		verified, err := s.updates.VerifyManifest(manifestBytes, []byte(signature))
+		if err != nil || verified.VersionCode != code || verified.VersionName != name || verified.NormalizedFamily() != family ||
+			verified.Architecture() != architecture || verified.ArtifactSize() != size || verified.ArtifactHash() != hash || verified.AssetName() != artifactName {
+			writeError(w, 404, "player_update_not_found", "Update is unavailable for this screen.")
+			return
+		}
 	}
 	data := map[string]any{"releaseId": release, "artifactId": artifactName, "platform": platform, "versionCode": code, "versionName": name}
 	switch family {
@@ -950,7 +988,7 @@ func (s *server) playerUpdateStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tag, err := s.db.Exec(r.Context(), `UPDATE screen_update_states SET state=$3,downloaded_bytes=$4,permission_status=NULLIF($5,''),installer_status=NULLIF($6,''),safe_error=NULLIF($7,''),download_started_at=CASE WHEN $3='downloading' THEN COALESCE(download_started_at,now()) ELSE download_started_at END,downloaded_at=CASE WHEN $3 IN('downloaded','verifying','ready','waiting_for_permission','waiting_for_user','installing','reconnecting') THEN COALESCE(downloaded_at,now()) ELSE downloaded_at END,install_started_at=CASE WHEN $3='installing' THEN COALESCE(install_started_at,now()) ELSE install_started_at END,reconnect_at=CASE WHEN $3 IN('reconnecting','succeeded') THEN COALESCE(reconnect_at,now()) ELSE reconnect_at END,completed_at=CASE WHEN $3='succeeded' THEN now() ELSE completed_at END,updated_at=now() WHERE deployment_id=$1 AND screen_id=$2 AND state NOT IN('cancelled','succeeded') AND EXISTS(SELECT 1 FROM update_deployments d WHERE d.id=$1 AND d.status IN('active','paused'))`, deployment, principal.ScreenID, body.State, body.DownloadedBytes, body.PermissionStatus, body.InstallerStatus, body.Error)
+	tag, err := s.db.Exec(r.Context(), `UPDATE screen_update_states SET state=$3,downloaded_bytes=$4,permission_status=NULLIF($5,''),installer_status=NULLIF($6,''),safe_error=NULLIF($7,''),download_started_at=CASE WHEN $3='downloading' THEN COALESCE(download_started_at,now()) ELSE download_started_at END,downloaded_at=CASE WHEN $3 IN('downloaded','verifying','ready','waiting_for_permission','waiting_for_user','installing','reconnecting') THEN COALESCE(downloaded_at,now()) ELSE downloaded_at END,install_started_at=CASE WHEN $3='installing' THEN COALESCE(install_started_at,now()) ELSE install_started_at END,reconnect_at=CASE WHEN $3 IN('reconnecting','succeeded') THEN COALESCE(reconnect_at,now()) ELSE reconnect_at END,completed_at=CASE WHEN $3 IN('succeeded','failed') AND state=$3 THEN COALESCE(completed_at,now()) WHEN $3 IN('succeeded','failed') THEN now() ELSE NULL END,updated_at=now() WHERE deployment_id=$1 AND screen_id=$2 AND state NOT IN('cancelled','succeeded') AND EXISTS(SELECT 1 FROM update_deployments d WHERE d.id=$1 AND d.status IN('active','paused'))`, deployment, principal.ScreenID, body.State, body.DownloadedBytes, body.PermissionStatus, body.InstallerStatus, body.Error)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -967,6 +1005,11 @@ func (s *server) playerUpdateStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"data": map[string]any{"state": body.State}})
 }
 
+// canaryDoneSQL is true when the canary row st of deployment d has finished:
+// installed, already current, or, for a download-only rollout, verified and
+// ready to install.
+const canaryDoneSQL = `(st.state IN('succeeded','already_current') OR (d.mode='download_only' AND st.state='ready'))`
+
 func (s *server) advanceCanaryDeployment(ctx context.Context, deployment uuid.UUID, failed bool) {
 	var phase string
 	if s.db.QueryRow(ctx, `SELECT rollout_phase FROM update_deployments WHERE id=$1 AND status='active'`, deployment).Scan(&phase) != nil || phase != "canary" {
@@ -976,8 +1019,10 @@ func (s *server) advanceCanaryDeployment(ctx context.Context, deployment uuid.UU
 		_, _ = s.db.Exec(ctx, `UPDATE update_deployments SET status='paused',rollout_phase='paused',paused_at=now(),pause_reason='A canary player reported an update failure.' WHERE id=$1 AND status='active'`, deployment)
 		return
 	}
+	// A download-only rollout never installs, so its canaries finish at a
+	// verified ready report rather than at succeeded.
 	var remaining int
-	_ = s.db.QueryRow(ctx, `SELECT count(*) FROM screen_update_states WHERE deployment_id=$1 AND is_canary AND state NOT IN('succeeded','already_current')`, deployment).Scan(&remaining)
+	_ = s.db.QueryRow(ctx, `SELECT count(*) FROM screen_update_states st JOIN update_deployments d ON d.id=st.deployment_id WHERE st.deployment_id=$1 AND st.is_canary AND NOT `+canaryDoneSQL, deployment).Scan(&remaining)
 	if remaining != 0 {
 		return
 	}
@@ -1011,7 +1056,7 @@ func (s *server) advanceCanaryDeployment(ctx context.Context, deployment uuid.UU
 }
 
 func (s *server) advanceCanaryDeploymentsForScreen(ctx context.Context, screen uuid.UUID) {
-	rows, err := s.db.Query(ctx, `SELECT DISTINCT d.id FROM update_deployments d JOIN screen_update_states current ON current.deployment_id=d.id AND current.screen_id=$1 AND current.is_canary WHERE d.status='active' AND d.rollout_phase='canary' AND current.state IN('succeeded','already_current') AND NOT EXISTS(SELECT 1 FROM screen_update_states remaining WHERE remaining.deployment_id=d.id AND remaining.is_canary AND remaining.state NOT IN('succeeded','already_current'))`, screen)
+	rows, err := s.db.Query(ctx, `SELECT DISTINCT d.id FROM update_deployments d JOIN screen_update_states st ON st.deployment_id=d.id AND st.screen_id=$1 AND st.is_canary WHERE d.status='active' AND d.rollout_phase='canary' AND `+canaryDoneSQL+` AND NOT EXISTS(SELECT 1 FROM screen_update_states st WHERE st.deployment_id=d.id AND st.is_canary AND NOT `+canaryDoneSQL+`)`, screen)
 	if err != nil {
 		return
 	}

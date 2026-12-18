@@ -136,7 +136,9 @@ export function IntegrationTokensPanel({ owner }: { owner: boolean }) {
   const [scopes, setScopes] = useState<IntegrationScope[]>([
     "data_source:write",
   ]);
+  const selectedScopes = new Set(scopes);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
+  const selectedSourceIds = new Set(sourceIds);
   const [sourceSearch, setSourceSearch] = useState("");
   const matchingSources = useMemo(() => {
     const needle = sourceSearch.trim().toLowerCase();
@@ -270,11 +272,17 @@ export function IntegrationTokensPanel({ owner }: { owner: boolean }) {
                 <Item key={token.id} variant="outline">
                   <ItemContent>
                     <ItemTitle>{token.name}</ItemTitle>
-                    <ItemDescription>
-                      {token.scopes
-                        .map((scope) => t(scopeTitles[scope]))
-                        .join(" · ")}
-                    </ItemDescription>
+                    <div className="flex min-w-0 flex-wrap gap-1">
+                      {token.scopes.map((scope) => (
+                        <Badge
+                          key={scope}
+                          variant="secondary"
+                          className="h-auto max-w-full whitespace-normal wrap-anywhere"
+                        >
+                          {t(scopeTitles[scope])}
+                        </Badge>
+                      ))}
+                    </div>
                     <ItemDescription className="flex flex-wrap items-center gap-2">
                       <Badge
                         variant={
@@ -373,7 +381,7 @@ export function IntegrationTokensPanel({ owner }: { owner: boolean }) {
                   >
                     <Checkbox
                       id={"token-scope-" + scope}
-                      checked={scopes.includes(scope)}
+                      checked={selectedScopes.has(scope)}
                       onCheckedChange={(checked) =>
                         setScopes(
                           checked === true
@@ -482,7 +490,7 @@ export function IntegrationTokensPanel({ owner }: { owner: boolean }) {
                           >
                             <Checkbox
                               id={"token-source-" + source.id}
-                              checked={sourceIds.includes(source.id)}
+                              checked={selectedSourceIds.has(source.id)}
                               onCheckedChange={(checked) =>
                                 setSourceIds(
                                   checked === true

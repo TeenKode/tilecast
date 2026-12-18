@@ -39,14 +39,17 @@ type TypedPoint struct {
 
 // TypedDataset is one named dataset of a cached projection payload.
 type TypedDataset struct {
-	ID              string            `json:"id"`
-	Kind            string            `json:"kind"`
-	Fields          []DataSourceField `json:"fields,omitempty"`
-	Records         []TypedRecord     `json:"records,omitempty"`
-	Points          []TypedPoint      `json:"points,omitempty"`
-	Values          map[string]string `json:"values,omitempty"`
-	CachedAt        *time.Time        `json:"cachedAt,omitempty"`
-	StaleAt         *time.Time        `json:"staleAt,omitempty"`
+	ID       string            `json:"id"`
+	Kind     string            `json:"kind"`
+	Fields   []DataSourceField `json:"fields,omitempty"`
+	Records  []TypedRecord     `json:"records,omitempty"`
+	Points   []TypedPoint      `json:"points,omitempty"`
+	Values   map[string]string `json:"values,omitempty"`
+	CachedAt *time.Time        `json:"cachedAt,omitempty"`
+	StaleAt  *time.Time        `json:"staleAt,omitempty"`
+	// ExpiresAt is the time after which no Player shows the values, even one
+	// that cannot reach the Server. StaleAt only says the data is old.
+	ExpiresAt       *time.Time        `json:"expiresAt,omitempty"`
 	Attribution     string            `json:"attribution,omitempty"`
 	Timezone        string            `json:"timezone,omitempty"`
 	Units           map[string]string `json:"units,omitempty"`
@@ -269,11 +272,18 @@ type DataSourceProvider interface {
 	ManagedExternally() bool
 	// ExternalMessage is the refusal a generic path answers with when the
 	// provider is managed externally. Action is "create", "update", or
-	// "duplicate". The text is user-visible and versioned like any API
+	// "duplicate", and "delete" for a host-owned plugin feed, whose Data
+	// Source the host deletes with its dataset. The text is user-visible and versioned like any API
 	// error, so it lives with the provider that owns the wording.
 	ExternalMessage(action string) string
 	// HiddenFromGallery keeps the provider out of the generic Data Source
 	// creation gallery. Its output still behaves like an ordinary typed
 	// Data Source to Widgets and Layout bindings.
 	HiddenFromGallery() bool
+}
+
+// FeedSource is the provider of a plugin feed. Studio lists its Data Sources
+// in the library and links each one to the plugin that publishes it.
+type FeedSource interface {
+	PublishedByPlugin() bool
 }
